@@ -16,6 +16,7 @@ const USAGE_LINES = [
   '  aupm auditor balance <login> [--address <payout-address>]',
   '                                       ledger earnings, payout opt-in check, next step (read-only)',
   '  aupm auditor status <login>          reviews of one auditor (read-only)',
+  '  aupm maintainer check <package>      read the package funding links; show each maintainer and payout state',
   '  aupm donor init [--yes]  create a donor key; on a terminal, guide the steps (--yes: print them)',
   '  aupm donor optin     opt the donor in to USDC (one check, no waiting)',
   '  aupm donor [status]  show the balances and the next step',
@@ -24,7 +25,7 @@ const USAGE_LINES = [
   '  aupm config set multiplier <x>       donation per reviewed package, x0.1 to x100 (default $0.01 = x1, minimum $0.001)',
   '  aupm config get multiplier           show the effective multiplier and where it comes from',
   '',
-  'Every first argument other than attest, verify, auditor, donor, config, pnpm, yarn and npx goes to npm unchanged.',
+  'Every first argument other than attest, verify, auditor, maintainer, donor, config, pnpm, yarn and npx goes to npm unchanged.',
   'AuPM adds only --donate, --no-donate and --attest-out <path>; all are removed before npm, pnpm or yarn runs.',
   'Donation setting, highest first: --donate or --no-donate, env AUPM_DONATE=true|false,',
   'config file $XDG_CONFIG_HOME/aupm/config.toml (donate = true), off.',
@@ -54,6 +55,11 @@ async function main(): Promise<void> {
   if (command === 'auditor') {
     const { runAuditor } = await import('./auditor.js')
     process.exit(await runAuditor(argv.slice(1)))
+  }
+
+  if (command === 'maintainer') {
+    const { runMaintainer } = await import('./maintainer.js')
+    process.exit(await runMaintainer(argv.slice(1)))
   }
 
   if (command === 'donor') {

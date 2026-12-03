@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { runRecordReview } from './record-review.mjs'
+import { maintainerSyncVia, runRecordReview } from './record-review.mjs'
 import { encodeReviewNote } from './review-anchor.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -257,6 +257,86 @@ test('a malformed note throws and writes nothing', async () => {
     /ARC-2 prefix/,
   )
   assert.equal(rows.length, 0)
+})
+
+test('a recorded review calls the maintainer sync with the package name', async () => {
+  const { store } = recordedRows()
+  const synced = []
+  const result = await runRecordReview({
+    anchorTxid: 'TXID1',
+    indexerClient: stubIndexer(goodTx()),
+    fetchImpl: stubFetch(GOOD_PACKUMENT),
+    prompt: async () => 'yes',
+    statusStore: store,
+    ...REGISTRY_ARGS,
+    syncMaintainers: async (pkg) => {
+      synced.push(pkg)
+    },
+    log: () => {},
+  })
+  assert.equal(result.recorded, true)
+  assert.deepEqual(synced, ['ms'])
+})
+
+test('a failed maintainer sync warns and keeps the review record', async () => {
+  const { store, rows } = recordedRows()
+  const errors = []
+  const original = console.error
+  console.error = (line) => errors.push(line)
+  try {
+    const result = await runRecordReview({
+      anchorTxid: 'TXID1',
+      indexerClient: stubIndexer(goodTx()),
+      fetchImpl: stubFetch(GOOD_PACKUMENT),
+      prompt: async () => 'yes',
+      statusStore: store,
+      ...REGISTRY_ARGS,
+      syncMaintainers: async () => {
+        throw new Error('boom')
+      },
+      log: () => {},
+    })
+    assert.equal(result.recorded, true)
+  } finally {
+    console.error = original
+  }
+  assert.equal(rows.length, 1)
+  assert.match(errors.join('\n'), /maintainer sync failed.*boom/)
+})
+
+test('a declined review does not call the maintainer sync', async () => {
+  const { store } = recordedRows()
+  let called = false
+  await runRecordReview({
+    anchorTxid: 'TXID1',
+    indexerClient: stubIndexer(goodTx()),
+    fetchImpl: stubFetch(GOOD_PACKUMENT),
+    prompt: async () => 'no',
+    statusStore: store,
+    ...REGISTRY_ARGS,
+    syncMaintainers: async () => {
+      called = true
+    },
+    log: () => {},
+  })
+  assert.equal(called, false)
+})
+
+test('maintainerSyncVia posts the package to the issuer sync route', async () => {
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push([url, init.method, init.body])
+    return { ok: true, status: 200 }
+  }
+  await maintainerSyncVia('https://issuer.example/', fetchImpl)('@s/pkg')
+  assert.deepEqual(calls, [
+    ['https://issuer.example/api/v1/maintainers/sync', 'POST', '{"package":"@s/pkg"}'],
+  ])
+})
+
+test('maintainerSyncVia throws on a non-200 answer', async () => {
+  const fetchImpl = async () => ({ ok: false, status: 502 })
+  await assert.rejects(maintainerSyncVia('https://issuer.example', fetchImpl)('pkg'), /502/)
 })
 
 // -- no TTY: the real script must refuse before any network or database
