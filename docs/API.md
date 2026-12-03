@@ -27,6 +27,10 @@ Example:
 curl https://aupm.fyi/api/v1/status/ms/2.1.3
 ```
 
+The status answer has a field `maintainers`: the ENS names of the active maintainers of the
+package, sorted. The list is empty when the package has none. It is present for every status,
+also `UNREVIEWED`.
+
 ## Attestation routes
 
 | Route | Price |
@@ -50,6 +54,12 @@ that header, a request that includes a reviewed package gets HTTP 402 and pays t
 
 A tarball download is free. A reviewed tarball returns HTTP 402 only when the request has the
 header `X-AuPM-Donate: 1`.
+
+Every JSON answer of both attestation routes has a top-level field `payees`, next to `summary`
+or `tier`. It is a list of `{ "pkg": "<name>", "maintainers": ["<ens>", ...] }`, with one entry
+for each reviewed package in the answer that has at least one active maintainer. The
+maintainers and the entries are sorted. The list is empty when no entry qualifies. `payees` is
+not part of the signed attestation. A 402 answer does not have it.
 
 ## Get an attestation with the CLI
 

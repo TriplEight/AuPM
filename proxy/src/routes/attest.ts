@@ -53,6 +53,7 @@ import {
   SINGLE_PREDICATE_TYPE,
   USDC_ASA_ID,
 } from '../config.js'
+import { payeesOf } from '../maintainers/sync.js'
 import { getStatusOrUnreviewed, isReviewedWithIntegrity, reviewerIdentity } from '../status.js'
 import {
   MULTIPLIER_ERROR,
@@ -621,7 +622,8 @@ export function buildAttestRoutes(options: AttestRoutesOptions): AttestRoutes {
       const key = await options.getSigningKey()
       const attestation = await signLockfileStatement(analysis, key, partial)
       c.set('attribution', { route: 'lockfile', priceMicro: 0, packages: [] })
-      return c.json({ summary: analysis.summary, attestation })
+      const payees = payeesOf(analysis.reviewedPackageRefs.map((ref) => ref.pkg))
+      return c.json({ summary: analysis.summary, payees, attestation })
     }
 
     // At least one reviewed package and no partial-attestation opt-out: the
@@ -659,7 +661,8 @@ export function buildAttestRoutes(options: AttestRoutesOptions): AttestRoutes {
     }))
     c.set('attribution', { route: 'lockfile', priceMicro: price.totalMicro, packages })
 
-    return c.json({ summary: analysis.summary, attestation, price })
+    const payees = payeesOf(analysis.reviewedPackageRefs.map((ref) => ref.pkg))
+    return c.json({ summary: analysis.summary, payees, attestation, price })
   }
 
   const singleAttestPreMiddleware: MiddlewareHandler<{ Variables: AppVariables }> = async (
@@ -699,7 +702,7 @@ export function buildAttestRoutes(options: AttestRoutesOptions): AttestRoutes {
       const payload = new TextEncoder().encode(JSON.stringify(statement))
       const attestation = await signEnvelope(payload, PAYLOAD_TYPE, key)
       c.set('attribution', { route: 'single-attest', priceMicro: 0, packages: [] })
-      return c.json({ tier: 'UNREVIEWED', attestation })
+      return c.json({ tier: 'UNREVIEWED', payees: [], attestation })
     }
 
     if (requestedPartial(c)) {
@@ -730,7 +733,7 @@ export function buildAttestRoutes(options: AttestRoutesOptions): AttestRoutes {
       const payload = new TextEncoder().encode(JSON.stringify(statement))
       const attestation = await signEnvelope(payload, PAYLOAD_TYPE, key)
       c.set('attribution', { route: 'single-attest', priceMicro: 0, packages: [] })
-      return c.json({ tier: status.status, attestation })
+      return c.json({ tier: status.status, payees: payeesOf([name]), attestation })
     }
 
     if (multiplierOf(c) === null) return multiplierError(c)
@@ -798,7 +801,7 @@ export function buildAttestRoutes(options: AttestRoutesOptions): AttestRoutes {
     const packages: AttributionEntry[] = [{ pkg: name, version, auditor: reviewerIdentity(status) }]
     c.set('attribution', { route: 'single-attest', priceMicro: price.totalMicro, packages })
 
-    return c.json({ tier: status.status, attestation, price })
+    return c.json({ tier: status.status, payees: payeesOf([name]), attestation, price })
   }
 
   return { lockfilePreMiddleware, lockfileHandler, singleAttestPreMiddleware, singleAttestHandler }
