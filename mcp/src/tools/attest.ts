@@ -24,6 +24,7 @@ import {
   isYarnLockfilePath,
   PNPM_LOCKFILE_MAX_BYTES,
 } from '../lockfile-entries.js'
+import { type Payee, parsePayees } from '../payees.js'
 import { proxyUrl } from '../proxy-url.js'
 
 function lockfileAttestUrl(): string {
@@ -35,6 +36,8 @@ export type AttestLockfileOutcome =
       status: 'attested'
       summary: unknown
       attestation: unknown
+      /** Reviewed packages with an onboarded maintainer. `[]` when the server sends none. */
+      payees?: Payee[]
       /** The donation that paid for this attestation, or null when it was free. */
       settlement: Settlement | null
       /** Base price, multiplier and total of the donation. Set when a donation paid. */
@@ -53,6 +56,7 @@ export type AttestLockfileOutcome =
       withheld?: number
       summary?: unknown
       attestation?: unknown
+      payees?: Payee[]
       /** Set when a donation was asked for and failed. The result is then the free one. */
       donationFailure?: DonationFailureReport
     }
@@ -62,6 +66,7 @@ export type AttestLockfileResult = AttestLockfileOutcome
 type LockfileAttestResponseBody = {
   summary: unknown
   attestation: unknown
+  payees?: unknown
 }
 
 function isLockfileAttestResponseBody(value: unknown): value is LockfileAttestResponseBody {
@@ -202,6 +207,7 @@ async function outcomeFromResult(
         withheld,
         summary: body.summary,
         attestation: body.attestation,
+        payees: parsePayees(body.payees),
       }
     }
   }
@@ -210,6 +216,7 @@ async function outcomeFromResult(
     status: 'attested',
     summary: body.summary,
     attestation: body.attestation,
+    payees: parsePayees(body.payees),
     settlement: result.settlement,
     ...(result.settlement
       ? { receipt: donationReceipt(multiplier, result.settlement.amountMicro) }
@@ -228,6 +235,8 @@ export const attestLockfileTool = {
     'attestation, the withheld count, the price, and the resource URL — never a 402. ' +
     'A paid attestation reports settlement: the settlement txid and the microUSDC amount paid, ' +
     'and receipt: { baseMicro, multiplier, totalMicro }. ' +
+    'The result also carries payees: the reviewed packages whose maintainer share goes to ' +
+    'onboarded maintainers, as { pkg, maintainers } with ENS names. ' +
     'When a donation was asked for and failed, the result is the free one and carries ' +
     'donationFailure: { code, reason }. Nothing was paid. ' +
     DONATION_SETTING_TEXT,

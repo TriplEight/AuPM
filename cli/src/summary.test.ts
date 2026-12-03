@@ -176,3 +176,52 @@ describe('donorKeyExists', () => {
     fs.rmSync(home, { recursive: true, force: true })
   })
 })
+
+describe('summaryLines payees', () => {
+  const countsLine = 'Reviewed: 3. Not reviewed: 4. Integrity mismatch: 0. Unresolvable: 2.'
+  const run = (payees?: unknown) =>
+    summaryLines({
+      counts: clean,
+      donate: false,
+      settlement: null,
+      ...noKey,
+      payees: payees as never,
+    })
+  const entry = (n: number) => ({ pkg: `pkg${n}`, maintainers: ['a.eth'] })
+
+  it('prints no line for 0 payees and the same lines as without the field', () => {
+    expect(run([])).toEqual(run(undefined))
+    expect(run([])).toHaveLength(4)
+  })
+
+  it('prints one line for one payee with one maintainer, right after the counts line', () => {
+    const lines = run([{ pkg: 'ms', maintainers: ['a.eth'] }])
+    expect(lines[0]).toBe(countsLine)
+    expect(lines[1]).toBe('Maintainer share of ms goes to a.eth.')
+    expect(lines).toHaveLength(5)
+  })
+
+  it('joins two maintainers with a comma', () => {
+    expect(run([{ pkg: 'ms', maintainers: ['a.eth', 'b.eth'] }])[1]).toBe(
+      'Maintainer share of ms goes to a.eth, b.eth.',
+    )
+  })
+
+  it('prints 5 lines and a "more" line for 6 entries', () => {
+    const lines = run([1, 2, 3, 4, 5, 6].map(entry))
+    expect(lines.slice(1, 7)).toEqual([
+      'Maintainer share of pkg1 goes to a.eth.',
+      'Maintainer share of pkg2 goes to a.eth.',
+      'Maintainer share of pkg3 goes to a.eth.',
+      'Maintainer share of pkg4 goes to a.eth.',
+      'Maintainer share of pkg5 goes to a.eth.',
+      '… and 1 more reviewed packages with an onboarded maintainer.',
+    ])
+  })
+
+  it('ignores a payees value that is not an array or has non-string maintainers', () => {
+    for (const bad of ['x', { pkg: 'ms' }, [{ pkg: 'ms', maintainers: [1] }], [null]]) {
+      expect(run(bad)).toEqual(run(undefined))
+    }
+  })
+})

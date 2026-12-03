@@ -11,6 +11,7 @@ import {
 } from 'aupm-mcp/config'
 import { EXPLORER_NETWORK, entryPriceMicro } from 'aupm-mcp/donor'
 import { AUPM_DONOR_MNEMONIC_ENV, readDonorKeyFile } from 'aupm-mcp/donor-key'
+import { type Payee, parsePayees, payeeLines } from 'aupm-mcp/payees'
 import { formatMicro, receiptLine } from './donor-text.js'
 
 /** A count is `unknown` when the server value is not a non-negative integer. */
@@ -33,6 +34,8 @@ export interface SummaryInput {
   donationFailed?: boolean
   /** The donor multiplier. Without it, the summary uses the minimum multiplier. */
   multiplier?: MultiplierSetting
+  /** Reviewed packages with an onboarded maintainer. A malformed value prints no line. */
+  payees?: Payee[]
 }
 
 const DEFAULT_MULTIPLIER: MultiplierSetting = {
@@ -98,11 +101,13 @@ export function summaryLines({
   hasDonorKey,
   donationFailed = false,
   multiplier = DEFAULT_MULTIPLIER,
+  payees,
 }: SummaryInput): string[] {
   const lines = [
     `Reviewed: ${counts.reviewed}. Not reviewed: ${counts.unreviewed}. ` +
       `Integrity mismatch: ${counts.integrityMismatch}. Unresolvable: ${counts.unresolvable}.`,
   ]
+  lines.push(...payeeLines(parsePayees(payees)))
   if (isUnknown(counts)) {
     lines.push(
       'AuPM could not read the counts from the server answer. ' +

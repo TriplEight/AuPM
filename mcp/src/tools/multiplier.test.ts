@@ -65,6 +65,7 @@ describe('donor multiplier in the MCP tools', () => {
     fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(input, init)
       if (request.url.includes('/v2/transactions/params')) return algodParamsResponse()
+      if (request.url.includes('/api/v1/status/')) return new Response(null, { status: 404 })
       multiplierHeaders.push(request.headers.get('X-AuPM-Multiplier'))
       const tenths = Number(request.headers.get('X-AuPM-Multiplier') ?? '1')
       if (!request.headers.get('PAYMENT-SIGNATURE')) return unpaid402(1_000 * tenths)

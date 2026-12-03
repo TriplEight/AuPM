@@ -134,6 +134,7 @@ describe('install_audited_package', () => {
       const url = requestUrl(input)
       if (url.includes('/v2/transactions/params')) return algodParamsResponse()
 
+      if (url.includes('/api/v1/status/')) return new Response(null, { status: 404 })
       const request = input instanceof Request ? input : new Request(url, init)
       seenHeaderValues.push(request.headers.get('X-AuPM-Donate'))
       const paymentSignature = request.headers.get('PAYMENT-SIGNATURE')
@@ -206,9 +207,10 @@ describe('install_audited_package', () => {
 
     // Exactly two calls to the resource server: the initial 402, then one paid
     // retry. (A third mockFetch call is the internal algod params lookup.)
-    const resourceCalls = mockFetch.mock.calls.filter(
-      ([input]) => !requestUrl(input as RequestInfo | URL).includes('/v2/transactions/params'),
-    )
+    const resourceCalls = mockFetch.mock.calls.filter(([input]) => {
+      const url = requestUrl(input as RequestInfo | URL)
+      return !url.includes('/v2/transactions/params') && !url.includes('/api/v1/status/')
+    })
     expect(resourceCalls).toHaveLength(2)
 
     // Decode PAYMENT-SIGNATURE (base64 JSON) → payment payload → paymentGroup.

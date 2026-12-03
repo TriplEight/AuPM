@@ -104,4 +104,25 @@ describe('check_audit_status', () => {
 
     expect(mockFetch).toHaveBeenCalledWith('http://localhost:4873/api/v1/status/lodash/4.17.21')
   })
+
+  it('returns the maintainers that the server sends', async () => {
+    const body = {
+      pkg: 'ms',
+      version: '2.1.3',
+      status: 'COMMUNITY_REVIEWED',
+      maintainers: ['a.eth'],
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => body }))
+    const result = await checkTool.handler({ pkg: 'ms', version: '2.1.3' })
+    expect(result.maintainers).toEqual(['a.eth'])
+  })
+
+  it('normalizes a missing or malformed maintainers field to []', async () => {
+    for (const maintainers of [undefined, 'a.eth', [1], null]) {
+      const body = { pkg: 'ms', version: '2.1.3', status: 'UNREVIEWED', maintainers }
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => body }))
+      const result = await checkTool.handler({ pkg: 'ms', version: '2.1.3' })
+      expect(result.maintainers).toEqual([])
+    }
+  })
 })

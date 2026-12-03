@@ -29,6 +29,7 @@
     "./donor-key": "./src/donor-key.ts",
     "./key-phrase": "./src/key-phrase.ts",
     "./lockfile-entries": "./src/lockfile-entries.ts",
+    "./payees": "./src/payees.ts",
     "./proxy-url": "./src/proxy-url.ts",
     "./tools/attest": "./src/tools/attest.ts"
   },
@@ -82,6 +83,10 @@
       "./lockfile-entries": {
         "types": "./dist/lockfile-entries.d.ts",
         "default": "./dist/lockfile-entries.js"
+      },
+      "./payees": {
+        "types": "./dist/payees.d.ts",
+        "default": "./dist/payees.js"
       },
       "./proxy-url": {
         "types": "./dist/proxy-url.d.ts",

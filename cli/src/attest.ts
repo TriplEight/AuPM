@@ -109,6 +109,7 @@ export async function runAttest(argv: string[]): Promise<number> {
         settlement: null,
         hasDonorKey: donorKeyExists(),
         multiplier,
+        payees: result.payees,
       }
       for (const line of summaryLines(input)) console.log(line)
       if (result.donationFailure) console.log(result.donationFailure.reason)
@@ -140,6 +141,7 @@ export async function runAttest(argv: string[]): Promise<number> {
     settlement,
     hasDonorKey: donorKeyExists(),
     multiplier,
+    payees: result.payees,
   }
   for (const line of summaryLines(input)) console.log(line)
   if (donationFailure) console.log(donationFailure.reason)
