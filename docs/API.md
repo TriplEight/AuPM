@@ -10,6 +10,7 @@ examples use the MainNet origin `https://aupm.fyi`. For the onboarding of each r
 |---|---|
 | `GET /api/v1/status/<name>/<version>` | The review status of one package version. A scoped name has two segments: `/api/v1/status/@babel/core/7.25.2`. |
 | `GET /api/v1/earnings/github/<login>` | The ledger earnings of one auditor: held, matured unpaid, frozen and paid micro-USDC, and whether a payout address is set. It never returns the address. |
+| `GET /api/v1/earnings/ens/<name>` | The ledger earnings of one maintainer by ENS name, in the same fields as the GitHub route. The name is normalized, not resolved. A bad name returns 400. It never returns the address. |
 | `GET /api/v1/reviews?reviewer=<login>` | The reviews of one auditor, with the status and the anchor txid of each. |
 | `GET /api/v1/maintainers/<name>` | The active maintainers of one package (ENS name, source, payout state). A scoped name has two segments. It never returns an address. |
 | `POST /api/v1/maintainers/sync` | Reads the funding links of one package now and updates its maintainers. Rate limited. |

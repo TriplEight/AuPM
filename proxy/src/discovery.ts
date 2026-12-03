@@ -326,7 +326,7 @@ Onboarding is manual. Open an issue in ${REPO_URL}. The steps:
 5. The operator records the review. The package becomes \`COMMUNITY_REVIEWED\`.
 6. The nightly batch credits your balance. Call \`claim()\` when it reaches the minimum.
 
-Check earnings for free: \`GET /api/v1/earnings/github/:login\`.
+Check earnings for free: \`GET /api/v1/earnings/github/:login\` or \`GET /api/v1/earnings/ens/:name\`.
 
 ## For a verifier or security tool
 
