@@ -39,7 +39,29 @@ import {
 const require = createRequire(new URL('../proxy/package.json', import.meta.url))
 
 function printUsage() {
-  console.error('Usage: node scripts/record-review.mjs <anchorTxid> [--network testnet|mainnet]')
+  console.error(
+    'Usage: node scripts/record-review.mjs <anchorTxid> [--network testnet|mainnet] [--issuer <url>]',
+  )
+}
+
+/**
+ * Builds the function that asks the issuer to sync the maintainers of one package.
+ * It throws on a network error or a non-200 answer.
+ *
+ * @param {string} origin - the issuer origin, for example the AUPM_ISSUER_URL value.
+ * @param {typeof fetch} [fetchImpl]
+ * @returns {(pkg: string) => Promise<void>}
+ */
+export function maintainerSyncVia(origin, fetchImpl = fetch) {
+  const url = `${origin.replace(/\/+$/, '')}/api/v1/maintainers/sync`
+  return async (pkg) => {
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ package: pkg }),
+    })
+    if (!res.ok) throw new Error(`maintainer sync answered ${res.status}`)
+  }
 }
 
 /**
@@ -59,6 +81,8 @@ function printUsage() {
  * @param {(identity: string) => Array<{review_address: string, valid_from_round: number, valid_until_round: number|null}>} deps.getAuditorKeys -
  *   the review key rows of `identity` in the proxy ledger, empty when it has none.
  * @param {string} deps.network - the network the review is recorded for.
+ * @param {(pkg: string) => Promise<void>} [deps.syncMaintainers] - called after the review row
+ *   is written. A failure prints a warning and never undoes the review.
  * @param {(line: string) => void} [deps.log]
  * @returns {Promise<{recorded: boolean, pkg?: string, version?: string, repo?: string, reviewer?: string}>}
  */
@@ -70,6 +94,7 @@ export async function runRecordReview({
   statusStore,
   getAuditorKeys,
   network,
+  syncMaintainers,
   log = console.log,
 }) {
   const { transaction: tx } = await indexerClient.lookupTransactionByID(anchorTxid).do()
@@ -117,6 +142,14 @@ export async function runRecordReview({
     repo,
   )
   log('recorded')
+  if (syncMaintainers) {
+    try {
+      await syncMaintainers(note.name)
+      log('maintainers synced')
+    } catch (err) {
+      console.error(`warning: maintainer sync failed (the review is recorded): ${err.message}`)
+    }
+  }
   return { recorded: true, pkg: note.name, version: note.version, repo, reviewer: login }
 }
 
@@ -129,7 +162,7 @@ async function main() {
   }
 
   const argv = process.argv.slice(2)
-  const anchorTxid = argv.find((a) => !a.startsWith('--'))
+  const anchorTxid = argv.find((a, i) => !a.startsWith('--') && argv[i - 1] !== '--issuer')
   if (!anchorTxid) {
     printUsage()
     process.exit(2)
@@ -137,6 +170,10 @@ async function main() {
   }
 
   const network = parseNetworkFlag(argv)
+  const issuerIndex = argv.indexOf('--issuer')
+  const issuer =
+    (issuerIndex === -1 ? undefined : argv[issuerIndex + 1]) ?? process.env.AUPM_ISSUER_URL
+  const syncMaintainers = issuer ? maintainerSyncVia(issuer) : undefined
   const algosdk = require('algosdk')
   const { server, port, token } = indexerEndpoint(network)
   const indexerClient = new algosdk.Indexer(token, server, port)
@@ -158,6 +195,7 @@ async function main() {
       statusStore,
       getAuditorKeys: ledger.getAuditorKeys,
       network,
+      syncMaintainers,
     })
     process.exit(result.recorded ? 0 : 1)
   } finally {

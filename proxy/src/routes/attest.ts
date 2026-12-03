@@ -152,7 +152,7 @@ function socketAddress(c: AttestContext): string | null {
  * denial of service. The shared constant is only for a genuinely
  * unavailable socket address.
  */
-function clientIp(c: AttestContext): string {
+export function clientIp(c: AttestContext): string {
   if (isTrustProxyEnabled()) {
     const forwarded = c.req.header('x-forwarded-for')
     if (forwarded && forwarded.length > 0) {

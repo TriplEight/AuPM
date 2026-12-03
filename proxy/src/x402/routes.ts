@@ -31,8 +31,9 @@ export const PRICE_PHRASE = `suggested ${PRICE_TEXT}, minimum ${MIN_PRICE_TEXT}`
 // onboarded. Never claim a share goes to a role that is not onboarded.
 export const SPLIT_DISCLOSURE =
   'Split 40/10/25/20/5: treasury 20% and ops 5% off the top, 75% to a pool per package ' +
-  'version (reviewer line 40%, contributor 10%, maintainer 25%). Until the contributor and ' +
-  'maintainer roles are onboarded, their 35% goes to the treasury.'
+  'version (reviewer line 40%, contributor 10%, maintainer 25%). The maintainer share goes to ' +
+  "the package's onboarded maintainers, split equally, else to the treasury. The contributor " +
+  'share goes to the treasury.'
 
 // The canonical text for the `og:description` meta tag on the front page
 // at `GET /` (proxy/src/front-page.ts). The app serves it

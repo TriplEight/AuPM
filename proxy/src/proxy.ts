@@ -1,7 +1,7 @@
 // proxy/src/proxy.ts
 import type { Context } from 'hono'
 
-const NPM_REGISTRY = 'https://registry.npmjs.org'
+export const NPM_REGISTRY = 'https://registry.npmjs.org'
 
 // NPM_UPSTREAM_TIMEOUT_MS bounds how long proxyToNpm waits on the upstream
 // npm registry. Without it, a slow or hung registry holds the client's

@@ -342,6 +342,12 @@ const DONATION_SECTION = `## Where a donation goes
 
 ${SPLIT_DISCLOSURE}
 
+### For maintainers
+
+Add \`custom: <origin>/maintainer/<you>.eth\` to \`.github/FUNDING.yml\`, or the same URL to
+\`funding\` in \`package.json\`. Set the Algorand address (coin type 283) on the ENS name and opt
+that address in to USDC. \`aupm maintainer check <package>\` checks it at once.
+
 ### Payment terms
 
 - Protocol: x402, scheme \`exact\`.

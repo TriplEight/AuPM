@@ -2,6 +2,14 @@
 
 This file lists merged changes. The session log is not in this repository.
 
+## 2026-12-03
+- #163 `03979c2`: `proxy/src/maintainers/ens.ts` reads the Algorand payout address (coin type
+  283) of an ENS name through the ENSv2 universal resolver. New dependency `viem` 2.58.8.
+- #164 `87c9570`: the maintainer share goes to the onboarded maintainers of a package, split
+  equally, else to the treasury. New `maintainers` table.
+- #165 `04be129`: `proxy/src/maintainers/links.ts` finds maintainer funding links in the npm
+  `funding` field and in `.github/FUNDING.yml` of the GitHub repository.
+
 ## 2026-10-28
 - #162: `pnpm -C proxy auditor rotate` replaces the review key of an auditor. The `auditor_keys`
   table keeps each key with its round range. `record-review` checks the anchor round.

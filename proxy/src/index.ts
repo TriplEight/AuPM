@@ -16,6 +16,7 @@ import {
   FACILITATOR_URL,
 } from './config.js'
 import db from './db.js'
+import { buildMaintainerRoutes } from './maintainers/wiring.js'
 import { assertValidSecretSources } from './secret.js'
 import { installShutdownHandlers } from './shutdown.js'
 import { boot } from './x402/server.js'
@@ -67,7 +68,9 @@ async function main(): Promise<void> {
 
   try {
     const { httpServer } = await boot()
-    const app = createApp(httpServer)
+    const app = createApp(httpServer, {
+      maintainers: buildMaintainerRoutes(process.env) ?? undefined,
+    })
 
     const server = serve({ fetch: app.fetch, port: PORT }, () => {
       console.log(

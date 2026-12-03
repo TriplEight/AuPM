@@ -20,8 +20,11 @@ const {
   getLastSuccessfulNightlyRun,
   NIGHTLY_LEASE_STALE_MS,
 } = await import('./schema.js')
-const { runNightly, runNightlyWithLease } = await import('./nightly.js')
-const { upsertPayee, writeAccruals } = await import('./ledger.js')
+const { runNightly, runNightlyWithLease, syncReviewedMaintainers } = await import('./nightly.js')
+const { upsertStatus } = await import('../db.js')
+const { upsertPayee, writeAccruals, getAccrualsForTxid, listMaintainers } = await import(
+  './ledger.js'
+)
 type IndexerClient = import('./reconcile.js').IndexerClient
 type CreditChainClient = import('./credit.js').CreditChainClient
 type Attribution = import('./attribution-rules.js').Attribution
@@ -60,6 +63,8 @@ beforeEach(() => {
   db.exec('DELETE FROM backlog_days')
   db.exec('DELETE FROM nightly_runs')
   db.exec('DELETE FROM nightly_lease')
+  db.exec('DELETE FROM maintainers')
+  db.exec('DELETE FROM audit_status')
 })
 
 function fullyConfiguredDeps(overrides: Partial<Parameters<typeof runNightly>[0]> = {}) {
@@ -832,5 +837,82 @@ describe('runNightly: ledger check', () => {
         expect(summary.alert).toContain('; ALERT ledger check: batch mismatch')
       }
     }
+  })
+})
+
+function seedStatus(pkg: string, version: string, status: string) {
+  upsertStatus.run(pkg, version, status, null, null, 1, null, null, null, null)
+}
+
+function syncDeps(findLinks: (pkg: string) => Promise<{ ens: string; source: 'npm' | 'repo' }[]>) {
+  return {
+    findLinks,
+    ens: { getAddress: vi.fn(async () => null) },
+    chain: { checkPayoutAddress: vi.fn().mockResolvedValue('ok') },
+  }
+}
+
+describe('syncReviewedMaintainers', () => {
+  const ALICE = { ens: 'alice.eth', source: 'npm' as const }
+
+  test('syncs each package with a COMMUNITY_REVIEWED version once', async () => {
+    seedStatus('a', '1.0.0', 'COMMUNITY_REVIEWED')
+    seedStatus('a', '1.0.1', 'COMMUNITY_REVIEWED')
+    seedStatus('@s/b', '2.0.0', 'COMMUNITY_REVIEWED')
+    seedStatus('c', '1.0.0', 'UNREVIEWED')
+    const findLinks = vi.fn(async (_pkg: string) => [ALICE])
+    const result = await syncReviewedMaintainers(syncDeps(findLinks), 1000, () => {})
+    expect(result).toEqual({ packages: 2, failed: 0 })
+    expect(findLinks.mock.calls.map((c) => c[0]).sort()).toEqual(['@s/b', 'a'])
+  })
+
+  test('a read error is logged, the other package is synced, credit still runs', async () => {
+    seedStatus('bad', '1.0.0', 'COMMUNITY_REVIEWED')
+    seedStatus('good', '1.0.0', 'COMMUNITY_REVIEWED')
+    const findLinks = vi.fn(async (pkg: string) => {
+      if (pkg === 'bad') throw new Error('npm 503')
+      return [ALICE]
+    })
+    const log = vi.fn()
+    const creditClient = stubCreditClient()
+    const deps = fullyConfiguredDeps({ maintainerSync: syncDeps(findLinks), log, creditClient })
+    await runNightly(deps)
+    expect(listMaintainers('good').map((m) => m.identity)).toEqual(['ens:alice.eth'])
+    expect(listMaintainers('bad')).toEqual([])
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('bad'))
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('npm 503'))
+    expect(creditClient.getOnChainLastBatchSeq).toHaveBeenCalled()
+  })
+
+  test('without sync deps the step logs one line and credit still runs', async () => {
+    const log = vi.fn()
+    const creditClient = stubCreditClient()
+    const deps = fullyConfiguredDeps({ maintainerSync: null, log, creditClient })
+    await runNightly(deps)
+    const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('maintainer'))
+    expect(lines).toHaveLength(1)
+    expect(creditClient.getOnChainLastBatchSeq).toHaveBeenCalled()
+  })
+
+  test('a revoked maintainer gets no new accrual from a payment after the revoke', async () => {
+    seedStatus('ms', '2.1.3', 'COMMUNITY_REVIEWED')
+    const attribution: Attribution = {
+      route: 'single-attest',
+      priceMicro: 1000,
+      packages: [{ pkg: 'ms', version: '2.1.3', auditor: 'github:alice' }],
+    }
+    let links = [ALICE]
+    const deps = syncDeps(async () => links)
+    await syncReviewedMaintainers(deps, 1000, () => {})
+    writeAccruals(attribution, 'TX-BEFORE', 2000, 0)
+    links = []
+    await syncReviewedMaintainers(deps, 3000, () => {})
+    writeAccruals(attribution, 'TX-AFTER', 4000, 0)
+    const share = (txid: string) =>
+      getAccrualsForTxid(txid)
+        .filter((r) => r.role === 'maintainer')
+        .map((r) => [r.identity, r.amount_micro])
+    expect(share('TX-BEFORE')).toEqual([['ens:alice.eth', 250]])
+    expect(share('TX-AFTER')).toEqual([['treasury', 250]])
   })
 })
