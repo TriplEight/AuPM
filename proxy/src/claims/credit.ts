@@ -228,14 +228,28 @@ export type CreditOutcome =
   | { ran: false; reason: CreditSkipReason }
   | { ran: true; batchSeq: number; creditTxid: string }
 
-/** What one credit step knows while it runs. */
-interface StepContext {
-  client: CreditChainClient
-  appId: bigint
+/** What the choice of the payees of one batch needs. It performs no write itself. */
+export interface AdmitContext {
+  client: Pick<CreditChainClient, 'checkPayoutAddress'>
   /** Addresses that credit() refuses as a payout receiver: payTo and the app. */
   reserved: ReadonlySet<string>
-  now: number
   log: (line: string) => void
+  /** Called once per payee whose address was checked. */
+  onChecked?: (identity: string) => void
+}
+
+/** What one credit step knows while it runs. */
+interface StepContext extends AdmitContext {
+  client: CreditChainClient
+  appId: bigint
+  now: number
+}
+
+/** A due payee that this batch leaves out. Its share stays in the ledger. */
+export interface HeldPayee {
+  identity: string
+  balanceMicro: number
+  reason: string
 }
 
 /**
@@ -275,14 +289,23 @@ export function creditMethodArgs(
 }
 
 /**
- * Checks one payout address and records the time of the check. Returns the
- * reason to leave the payee out of the batch, or null when the address is fine.
+ * Checks one payout address. Returns the reason to leave the payee out of the
+ * batch, or null when the address is fine.
  */
-async function payoutBlocker(ctx: StepContext, payout: CreditPayout): Promise<string | null> {
-  if (ctx.reserved.has(payout.address)) return 'address is payTo or the app address'
-  const status = await ctx.client.checkPayoutAddress(payout.address)
-  touchPayeeOptInCheck(payout.identity, ctx.now)
+async function addressBlocker(
+  ctx: AdmitContext,
+  identity: string,
+  address: string,
+): Promise<string | null> {
+  if (ctx.reserved.has(address)) return 'address is payTo or the app address'
+  const status = await ctx.client.checkPayoutAddress(address)
+  ctx.onChecked?.(identity)
   return status === 'ok' ? null : status
+}
+
+/** Checks one payout address. The step context records the time of the check. */
+function payoutBlocker(ctx: StepContext, payout: CreditPayout): Promise<string | null> {
+  return addressBlocker(ctx, payout.identity, payout.address)
 }
 
 /**
@@ -290,41 +313,36 @@ async function payoutBlocker(ctx: StepContext, payout: CreditPayout): Promise<st
  * micro-USDC left under the cap) and pass the address check, up to
  * MAX_PAYOUTS_PER_GROUP. A payee whose balance is above the room that is left
  * is skipped, and a later, smaller payee can still fit. A payee that is
- * skipped or fails the check is logged; its share stays in the ledger. A
- * payee is paid with its whole balance, so its balance is its payout.
+ * skipped or fails the check is logged and listed in `held`; its share stays
+ * in the ledger. A payee is paid with its whole balance, so its balance is
+ * its payout. The only write is the one that `ctx.onChecked` makes.
  */
-async function admitPayees(
-  ctx: StepContext,
+export async function admitPayees(
+  ctx: AdmitContext,
   due: DuePayee[],
   room: bigint,
-): Promise<Record<string, string>> {
+): Promise<{ addresses: Record<string, string>; held: HeldPayee[] }> {
   const addresses: Record<string, string> = {}
-  let admitted = 0
+  const held: HeldPayee[] = []
   let roomLeft = room
   for (const payee of due) {
-    if (admitted >= MAX_PAYOUTS_PER_GROUP) break
-    const amount = BigInt(payee.balanceMicro)
-    if (amount > roomLeft) {
+    if (Object.keys(addresses).length >= MAX_PAYOUTS_PER_GROUP) break
+    const reason =
+      BigInt(payee.balanceMicro) > roomLeft
+        ? 'above the room of this cap period'
+        : await addressBlocker(ctx, payee.identity, payee.address)
+    if (reason) {
       ctx.log(
         `aupm-nightly: payout left out for ${payee.identity} (${payee.balanceMicro} micro-USDC ` +
-          'stay in the ledger): above the room of this cap period',
+          `stay in the ledger): ${reason}`,
       )
-      continue
-    }
-    const payout = { identity: payee.identity, address: payee.address, amountMicro: 0 }
-    const blocker = await payoutBlocker(ctx, payout)
-    if (blocker) {
-      ctx.log(
-        `aupm-nightly: payout left out for ${payee.identity} (${payee.balanceMicro} micro-USDC ` +
-          `stay in the ledger): ${blocker}`,
-      )
+      held.push({ identity: payee.identity, balanceMicro: payee.balanceMicro, reason })
       continue
     }
     addresses[payee.identity] = payee.address
-    roomLeft -= amount
-    admitted += 1
+    roomLeft -= BigInt(payee.balanceMicro)
   }
-  return addresses
+  return { addresses, held }
 }
 
 /** True when a payout of a pending batch can never confirm: credit() would fail whole. */
@@ -471,7 +489,14 @@ export async function runCreditStep(
   }
 
   const reserved = new Set([payTo, algosdk.getApplicationAddress(appId).toString()])
-  const ctx: StepContext = { client, appId, reserved, now, log }
+  const ctx: StepContext = {
+    client,
+    appId,
+    reserved,
+    now,
+    log,
+    onChecked: (identity) => touchPayeeOptInCheck(identity, now),
+  }
   const onChainLastBatchSeq = await client.getOnChainLastBatchSeq(appId)
 
   const pending = getPendingBatch(ledgerApp)
@@ -493,7 +518,7 @@ export async function runCreditStep(
   for (const identity of unmapped) {
     log(`aupm-nightly: ${identity} has a matured balance but no payout address`)
   }
-  const addresses = await admitPayees(ctx, due, payoutRoom(capState))
+  const { addresses } = await admitPayees(ctx, due, payoutRoom(capState))
   const plan = planCreditBatch(listCreditCandidates(), addresses, now)
   if (plan.counted.length === 0 && plan.paid.length === 0) {
     return { ran: false, reason: 'nothing-to-credit' }
@@ -677,6 +702,23 @@ export function buildAlgodPayoutChecker(
   }
 }
 
+/** Builds the read of the payout cap state of a PaymentRouter over an algod client. */
+export function buildAlgodCapReader(algod: algosdk.Algodv2): CreditChainClient['getCapState'] {
+  return async (appId) => {
+    const app = await algod.getApplicationByID(appId).do()
+    const state = app.params.globalState ?? []
+    const cap = findGlobal(state, PAYOUT_CAP_GLOBAL_KEY)
+    if (!cap) throw new Error(`PaymentRouter global state "${PAYOUT_CAP_GLOBAL_KEY}" is not set`)
+    const status = await algod.status().do()
+    return {
+      cap: cap.uint,
+      periodIndex: findGlobal(state, CAP_PERIOD_INDEX_GLOBAL_KEY)?.uint ?? 0n,
+      paidInPeriod: findGlobal(state, PAID_IN_PERIOD_GLOBAL_KEY)?.uint ?? 0n,
+      round: status.lastRound,
+    }
+  }
+}
+
 /**
  * Build a real, injectable CreditChainClient over algosdk (see the
  * CREDIT_METHOD_SIGNATURE comment above for why not algokit-utils).
@@ -710,19 +752,7 @@ export function buildAlgodCreditClient(
       return value ? Number(value.uint) : 0
     },
 
-    async getCapState(appId) {
-      const app = await algod.getApplicationByID(appId).do()
-      const state = app.params.globalState ?? []
-      const cap = findGlobal(state, PAYOUT_CAP_GLOBAL_KEY)
-      if (!cap) throw new Error(`PaymentRouter global state "${PAYOUT_CAP_GLOBAL_KEY}" is not set`)
-      const status = await algod.status().do()
-      return {
-        cap: cap.uint,
-        periodIndex: findGlobal(state, CAP_PERIOD_INDEX_GLOBAL_KEY)?.uint ?? 0n,
-        paidInPeriod: findGlobal(state, PAID_IN_PERIOD_GLOBAL_KEY)?.uint ?? 0n,
-        round: status.lastRound,
-      }
-    },
+    getCapState: buildAlgodCapReader(algod),
 
     checkPayoutAddress: buildAlgodPayoutChecker(algod, assetId),
 
