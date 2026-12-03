@@ -45,6 +45,23 @@ export function listActiveMaintainers(pkg: string): MaintainerView[] {
     }))
 }
 
+/** The sorted ENS names of the active maintainers of a package. */
+export function maintainerNames(pkg: string): string[] {
+  return listActiveMaintainers(pkg)
+    .map((m) => m.ens)
+    .sort()
+}
+
+export type PayeeEntry = { pkg: string; maintainers: string[] }
+
+/** One entry per distinct package that has an active maintainer, sorted by package name. */
+export function payeesOf(pkgs: Iterable<string>): PayeeEntry[] {
+  return [...new Set(pkgs)]
+    .sort()
+    .map((pkg) => ({ pkg, maintainers: maintainerNames(pkg) }))
+    .filter((entry) => entry.maintainers.length > 0)
+}
+
 type Plan = { identity: string; address: string | null; approved: boolean }
 
 async function planPayee(link: FoundLink, deps: SyncDeps): Promise<Plan> {

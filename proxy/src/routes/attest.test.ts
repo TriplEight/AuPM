@@ -34,6 +34,7 @@ process.env.SQLITE_PATH = path.join(os.tmpdir(), `aupm-attest-routes-test-${rand
 const { default: db } = await import('../db.js')
 const { setStatus } = await import('../status.js')
 const { buildAttestRoutes } = await import('./attest.js')
+const { upsertMaintainer } = await import('../claims/ledger.js')
 
 type AppVariables = {
   attribution?: Attribution
@@ -85,6 +86,7 @@ let signingKey: SigningKey
 
 beforeEach(async () => {
   db.exec('DELETE FROM audit_status')
+  db.exec('DELETE FROM maintainers')
   signingKey = await loadSigningKey(crypto.getRandomValues(new Uint8Array(32)))
 })
 
@@ -1657,5 +1659,89 @@ describe('donor multiplier: paid handlers and pre-middleware', () => {
       'base64',
     )
     expect(await verifyEnvelope({ ...body.attestation, payload }, keys)).toBe(false)
+  })
+})
+
+describe('payees on attest answers', () => {
+  type Payees = { pkg: string; maintainers: string[] }[]
+
+  function lockfileRequest(headers: Record<string, string> = {}) {
+    return {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          'node_modules/zed': npmEntry('1.0.0', 'sha512-z'),
+          'node_modules/ms': npmEntry('2.1.3', 'sha512-abc'),
+          'node_modules/lodash': npmEntry('4.17.21', 'sha512-def'),
+          'node_modules/open': npmEntry('1.0.0', 'sha512-ghi'),
+        },
+      }),
+    }
+  }
+
+  function seedMixed() {
+    setStatus('ms', '2.1.3', 'COMMUNITY_REVIEWED', null, null, 'sha512-abc')
+    setStatus('lodash', '4.17.21', 'COMMUNITY_REVIEWED', null, null, 'sha512-def')
+    setStatus('zed', '1.0.0', 'COMMUNITY_REVIEWED', null, null, 'sha512-z')
+    upsertMaintainer('zed', 'ens:zed.eth', 'npm', 1)
+    upsertMaintainer('zed', 'ens:abe.eth', 'repo', 1)
+    upsertMaintainer('ms', 'ens:ms.eth', 'npm', 1)
+    upsertMaintainer('open', 'ens:open.eth', 'npm', 1)
+  }
+
+  test('lists reviewed packages with maintainers only, sorted by pkg', async () => {
+    seedMixed()
+    const { app } = buildTestApp()
+    const res = await app.request('/v1/attest/lockfile', lockfileRequest())
+    const body = (await res.json()) as { payees: Payees }
+    expect(body.payees).toEqual([
+      { pkg: 'ms', maintainers: ['ms.eth'] },
+      { pkg: 'zed', maintainers: ['abe.eth', 'zed.eth'] },
+    ])
+  })
+
+  test('the free partial answer carries payees', async () => {
+    seedMixed()
+    const { app } = buildTestApp()
+    const res = await app.request('/v1/attest/lockfile', lockfileRequest({ 'X-AuPM-Donate': '0' }))
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { payees: Payees }
+    expect(body.payees.map((p) => p.pkg)).toEqual(['ms', 'zed'])
+  })
+
+  test('a zero-reviewed answer carries an empty payees list', async () => {
+    upsertMaintainer('open', 'ens:open.eth', 'npm', 1)
+    const { app } = buildTestApp()
+    const res = await app.request('/v1/attest/lockfile', lockfileRequest())
+    const body = (await res.json()) as { payees: Payees }
+    expect(body.payees).toEqual([])
+  })
+
+  test('the DSSE payload is identical with and without maintainer rows', async () => {
+    setStatus('ms', '2.1.3', 'COMMUNITY_REVIEWED', null, null, 'sha512-abc')
+    const { app } = buildTestApp()
+    const first = (await (await app.request('/v1/attest/lockfile', lockfileRequest())).json()) as {
+      attestation: Envelope
+    }
+    upsertMaintainer('ms', 'ens:ms.eth', 'npm', 1)
+    const second = (await (await app.request('/v1/attest/lockfile', lockfileRequest())).json()) as {
+      attestation: Envelope
+    }
+    const strip = (e: Envelope) => {
+      const st = decodeStatement(e)
+      return JSON.stringify({ ...st, predicate: { ...(st.predicate as object), issuedAt: 0 } })
+    }
+    expect(strip(second.attestation)).toBe(strip(first.attestation))
+  })
+
+  test('the single attest answer carries payees for a reviewed package', async () => {
+    setStatus('ms', '2.1.3', 'COMMUNITY_REVIEWED', null, null, SHA512_FIXTURE_B64)
+    upsertMaintainer('ms', 'ens:ms.eth', 'npm', 1)
+    const { app } = buildTestApp()
+    const res = await app.request('/v1/attest?name=ms&version=2.1.3')
+    const body = (await res.json()) as { payees: Payees }
+    expect(body.payees).toEqual([{ pkg: 'ms', maintainers: ['ms.eth'] }])
   })
 })
