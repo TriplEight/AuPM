@@ -32,9 +32,15 @@ export function encodeReviewNote(fields: ReviewFields): Uint8Array {
   return new TextEncoder().encode(NOTE_PREFIX + JSON.stringify(note))
 }
 
-/** The scope string. `previous` is the last reviewed version of this package, or null. */
+/**
+ * The scope string. `previous` is the last reviewed version of this package, or null. An
+ * unread coverage starts the scope, so the server can tell the review was not read.
+ */
 export function buildScope(answers: ScopeAnswers, previous: string | null): string {
-  const head = `read: ${answers.coverage}; install scripts: ${answers.installScripts}; findings: ${answers.findings};`
+  const coverage = UNREAD_SCOPE.test(answers.coverage)
+    ? answers.coverage.trim()
+    : `read: ${answers.coverage}`
+  const head = `${coverage}; install scripts: ${answers.installScripts}; findings: ${answers.findings};`
   if (previous !== null && answers.changes !== FIRST_REVIEW) {
     return `${head} since ${previous}: ${answers.changes}`
   }

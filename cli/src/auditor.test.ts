@@ -324,6 +324,12 @@ describe('review note and scope', () => {
     expect(buildScope(answers, '1.0.0')).toBe(`${head} first review`)
   })
 
+  it('starts the scope with the coverage of an unread review, so the server sees it', () => {
+    const scope = buildScope({ ...answers, coverage: 'unread: testnet demo' }, null)
+    expect(scope).toBe('unread: testnet demo; install scripts: none; findings: none; first review')
+    expect(() => assertReadAllowed('unread: testnet demo', scope, false)).toThrow(/TestNet only/)
+  })
+
   it('encodes the note as aupm:j and the JSON of the fields in order', () => {
     const note = encodeReviewNote({
       name: '@a/b',
