@@ -287,6 +287,7 @@ export async function printPostInstallSummary(
     hasDonorKey: donorKeyExists(),
     donationFailed: donationFailure !== undefined,
     multiplier: resolveMultiplier(),
+    payees: outcome.payees,
   }
   summaryLines(input).forEach((line, index) => {
     console.log(`aupm: ${line}`)

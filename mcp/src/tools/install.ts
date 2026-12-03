@@ -14,6 +14,7 @@ import {
   IS_TESTNET,
   USDC_ASSET_ID,
 } from '../donor.js'
+import { type Payee, parseMaintainers } from '../payees.js'
 import { proxyUrl } from '../proxy-url.js'
 
 export type InstallOutcome =
@@ -23,6 +24,8 @@ export type InstallOutcome =
       version: string
       tarballPath: string
       txid: string | null
+      /** The package and the ENS names of its onboarded maintainers, or `[]`. */
+      payees?: Payee[]
       loraUrl: string | null
       /** Base price, multiplier and total of the donation. Set on a paid install. */
       receipt?: DonationReceipt
@@ -44,6 +47,20 @@ export type InstallOutcome =
 
 export type InstallResult = InstallOutcome
 
+/** Looks up who receives the maintainer share. A failed lookup gives `[]`; the install stands. */
+export async function payeesFor(pkg: string, version: string): Promise<Payee[]> {
+  const encodedPkg = pkg.startsWith('@') ? pkg.replace('@', '%40') : encodeURIComponent(pkg)
+  try {
+    const res = await fetch(`${proxyUrl()}/api/v1/status/${encodedPkg}/${version}`)
+    if (!res.ok) return []
+    const body = (await res.json()) as { maintainers?: unknown }
+    const maintainers = parseMaintainers(body.maintainers)
+    return maintainers.length > 0 ? [{ pkg, maintainers }] : []
+  } catch {
+    return []
+  }
+}
+
 export const installTool = {
   name: 'install_audited_package',
   description:
@@ -53,6 +70,8 @@ export const installTool = {
     "back as status: 'donation_required' with the price and resource URL, and nothing is " +
     'signed. Returns tarball path and settlement txid on a paid or free install. ' +
     'A paid install carries receipt: { baseMicro, multiplier, totalMicro }. ' +
+    'The result also carries payees: { pkg, maintainers } with the ENS names that receive ' +
+    'the maintainer share, or []. ' +
     'When a donation was asked for and failed, the tarball is the free one and the result ' +
     'carries donationFailure: { code, reason }. Nothing was paid. ' +
     DONATION_SETTING_TEXT,
@@ -115,6 +134,7 @@ export const installTool = {
       status: txid ? 'paid' : 'free',
       tarballPath,
       txid,
+      payees: txid ? await payeesFor(pkg, version) : [],
       loraUrl: txid ? `https://lora.algokit.io/${EXPLORER_NETWORK}/transaction/${txid}` : null,
       ...(result.settlement
         ? { receipt: donationReceipt(multiplier, result.settlement.amountMicro) }
