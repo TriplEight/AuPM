@@ -3,6 +3,11 @@
 This file lists merged changes. The session log is not in this repository.
 
 ## 2026-12-03
+- #169 `5bda0a6`: an unread TestNet review starts its scope with `unread`, so the server sees it.
+  The server also refuses a `read: unread` scope off TestNet. Tag `v0.2.21`.
+- #168 `56fa9b7`: `pnpm -C proxy credit-plan [--no-cap]` prints the next credit batch as JSON.
+  It writes nothing. Tag `v0.2.21`.
+- #167 `0af6403`: the deployed image is `v0.2.20`.
 - #166 `e9322b6`: AuPM syncs the maintainers of each reviewed package from their funding links,
   each night and on `POST /api/v1/maintainers/sync`. `aupm maintainer check <package>` runs the
   sync. The routes and the nightly step run only when `ENS_CHAIN` and `ENS_RPC_URL` are set.
