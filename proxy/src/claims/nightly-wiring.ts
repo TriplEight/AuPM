@@ -87,6 +87,13 @@ function portOf(url: string): string {
   return new URL(url).port
 }
 
+/** Builds the algod client from ALGOD_SERVER, ALGOD_PORT and ALGOD_TOKEN. */
+export function buildAlgodFromEnv(): algosdk.Algodv2 {
+  const server = process.env.ALGOD_SERVER ?? DEFAULT_ALGOD_SERVER
+  const port = Number(process.env.ALGOD_PORT ?? 443)
+  return new algosdk.Algodv2(process.env.ALGOD_TOKEN ?? '', server, port)
+}
+
 /**
  * null when neither the variable nor its _FILE form is set — the credit step then logs why and
  * stops rather than failing to build a client.
@@ -95,10 +102,7 @@ function buildCreditClient(indexerUrl: string): CreditChainClient | null {
   const crediterMnemonic = readSecret('CREDITER_MNEMONIC')
   if (!crediterMnemonic) return null
 
-  const server = process.env.ALGOD_SERVER ?? DEFAULT_ALGOD_SERVER
-  const port = Number(process.env.ALGOD_PORT ?? 443)
-  const token = process.env.ALGOD_TOKEN ?? ''
-  const algod = new algosdk.Algodv2(token, server, port)
+  const algod = buildAlgodFromEnv()
   const indexer = new algosdk.Indexer('', indexerUrl, portOf(indexerUrl))
   return buildAlgodCreditClient(algod, indexer, crediterMnemonic, PAY_TO, BigInt(USDC_ASA_ID))
 }
@@ -122,10 +126,7 @@ export function buildRealNightlyDeps(): NightlyDeps {
     indexer,
     backup: () => backupDatabase(db, process.env.BACKUP_DIR ?? ''),
     creditClient: buildCreditClient(indexerUrl),
-    routerReader: buildAlgodRouterReader(
-      new algosdk.Algodv2(algodToken, algodServer, Number(process.env.ALGOD_PORT ?? 443)),
-      BigInt(USDC_ASA_ID),
-    ),
+    routerReader: buildAlgodRouterReader(buildAlgodFromEnv(), BigInt(USDC_ASA_ID)),
     assertGenesisMatches: buildGenesisGuard(algodServer, algodToken, indexerUrl, indexerToken),
     maintainerSync: buildSyncDeps(process.env),
     push: buildNightlyPush(process.env),
