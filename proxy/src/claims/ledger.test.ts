@@ -16,6 +16,7 @@ process.env.SQLITE_PATH = path.join(os.tmpdir(), `aupm-claims-ledger-test-${rand
 const { default: db } = await import('./schema.js')
 const {
   accrualCountForTxid,
+  activeMaintainers,
   forfeitShares,
   freezeShares,
   getAccrualsForTxid,
@@ -23,6 +24,7 @@ const {
   getPayee,
   groupForCredit,
   listBatchPayouts,
+  listMaintainers,
   listCreditCandidates,
   listPayeeBalances,
   listPayees,
@@ -32,11 +34,15 @@ const {
   releaseBatch,
   recordBacklog,
   releaseShares,
+  revokeMaintainer,
   slashShares,
   touchPayeeOptInCheck,
+  upsertMaintainer,
   upsertPayee,
   writeAccruals,
 } = await import('./ledger.js')
+const { selectDuePayees } = await import('./credit.js')
+const { DEFAULT_PAYOUT_RULES } = await import('./attribution-rules.js')
 const { setStatus } = await import('../status.js')
 type Attribution = import('./attribution-rules.js').Attribution
 type AccrualRow = import('./schema.js').AccrualRow
@@ -51,6 +57,7 @@ beforeEach(() => {
   db.exec('DELETE FROM payouts')
   db.exec('DELETE FROM batch_payouts')
   db.exec('DELETE FROM payees')
+  db.exec('DELETE FROM maintainers')
   db.exec('DELETE FROM backlog_days')
   db.exec('DELETE FROM audit_status')
 })
@@ -576,5 +583,59 @@ describe('recordBacklog', () => {
 
   test('a total of 0 on the first day is no growth', () => {
     expect(recordBacklog(0, 0)).toBe(0)
+  })
+})
+
+describe('maintainers', () => {
+  const maintainerRows = (txid: string) =>
+    getAccrualsForTxid(txid)
+      .filter((r) => r.role === 'maintainer')
+      .map((r) => [r.identity, r.amount_micro, r.treasury_kind])
+
+  test('writeAccruals uses the active maintainers', () => {
+    upsertMaintainer('ms', 'ENS:Alice.eth', 'npm', 10)
+    writeAccruals(SINGLE_ALICE, 'TXID-M1', NOW, HOLD)
+    expect(maintainerRows('TXID-M1')).toEqual([['ens:alice.eth', 250, null]])
+    expect(activeMaintainers('ms')).toEqual(['ens:alice.eth'])
+  })
+
+  test('a revoked maintainer goes to treasury', () => {
+    upsertMaintainer('ms', 'ens:alice.eth', 'npm', 10)
+    revokeMaintainer('ms', 'ens:alice.eth', 20)
+    writeAccruals(SINGLE_ALICE, 'TXID-M2', NOW, HOLD)
+    expect(maintainerRows('TXID-M2')).toEqual([['treasury', 250, 'unallocated']])
+    expect(listMaintainers('ms')[0]?.revoked_at).toBe(20)
+  })
+
+  test('an upsert keeps the first onboarded_at; a revoked row restarts', () => {
+    upsertMaintainer('ms', 'ens:alice.eth', 'npm', 10)
+    upsertMaintainer('ms', 'ens:alice.eth', 'repo', 50)
+    expect(listMaintainers('ms')).toEqual([
+      { pkg: 'ms', identity: 'ens:alice.eth', source: 'repo', onboarded_at: 10, revoked_at: null },
+    ])
+    revokeMaintainer('ms', 'ens:alice.eth', 60)
+    upsertMaintainer('ms', 'ens:alice.eth', 'repo', 70)
+    expect(listMaintainers('ms')[0]).toMatchObject({ onboarded_at: 70, revoked_at: null })
+  })
+
+  test('a maintainer only counts for its own package', () => {
+    upsertMaintainer('lodash', 'ens:alice.eth', 'npm', 10)
+    expect(activeMaintainers('ms')).toEqual([])
+  })
+
+  test('a maintainer balance without a payee stays unpaid and does not block other payees', () => {
+    upsertMaintainer('ms', 'ens:alice.eth', 'npm', 10)
+    upsertPayee('github:alice', 'ALICE-ADDR', 0, 0)
+    writeAccruals(SINGLE_ALICE, 'TXID-M3', NOW, HOLD)
+    const now = NOW + HOLD
+    const { due, unmapped } = selectDuePayees(listPayeeBalances(now), listPayees(), now, {
+      ...DEFAULT_PAYOUT_RULES,
+      minMicro: 1,
+      dustMicro: 1,
+      floorMicro: 1,
+    })
+    expect(unmapped).toEqual(['ens:alice.eth'])
+    expect(due.map((d) => d.identity)).toEqual(['github:alice'])
+    expect(listPayeeBalances(now)).toContainEqual({ identity: 'ens:alice.eth', balanceMicro: 250 })
   })
 })

@@ -8,6 +8,7 @@ import {
   DEFAULT_PAYOUT_RULES,
   holdMsFromEnv,
   isPayoutDue,
+  type MaintainersOf,
   OPS_PER_1000,
   POOL_ROLES,
   POOL_SHARE_PER_1000,
@@ -230,6 +231,67 @@ describe('buildAccrualInputs', () => {
       ['contributor', 10_000],
       ['maintainer', 25_000],
     ])
+  })
+})
+
+describe('buildAccrualInputs: maintainers', () => {
+  const attributionFor = (priceMicro: number): Attribution => ({
+    route: 'tarball',
+    priceMicro,
+    packages: [{ pkg: 'ms', version: '2.1.3', auditor: 'github:alice' }],
+  })
+  const maintainerRows = (priceMicro: number, maintainersOf: MaintainersOf) =>
+    buildAccrualInputs(attributionFor(priceMicro), maintainersOf)
+      .filter((r) => r.role === 'maintainer')
+      .map((r) => [r.identity, r.amountMicro, r.treasuryKind, r.held])
+
+  test('maintainer share goes to the onboarded maintainer', () => {
+    expect(maintainerRows(1000, () => ['ens:alice.eth'])).toEqual([
+      ['ens:alice.eth', 250, null, true],
+    ])
+  })
+
+  test('two maintainers split 250 equally', () => {
+    expect(maintainerRows(1000, () => ['ens:a.eth', 'ens:b.eth'])).toEqual([
+      ['ens:a.eth', 125, null, true],
+      ['ens:b.eth', 125, null, true],
+    ])
+  })
+
+  test('three maintainers: remainder to treasury', () => {
+    expect(maintainerRows(1000, () => ['ens:a.eth', 'ens:b.eth', 'ens:c.eth'])).toEqual([
+      ['ens:a.eth', 83, null, true],
+      ['ens:b.eth', 83, null, true],
+      ['ens:c.eth', 83, null, true],
+      ['treasury', 1, 'unallocated', true],
+    ])
+  })
+
+  test('no maintainer keeps the old split', () => {
+    expect(maintainerRows(1000, () => [])).toEqual([['treasury', 250, 'unallocated', true]])
+  })
+
+  test('a duplicate or mixed-case maintainer pays once, lower case', () => {
+    expect(maintainerRows(1000, () => ['ens:Alice.eth', 'ens:alice.eth'])).toEqual([
+      ['ens:alice.eth', 250, null, true],
+    ])
+  })
+
+  test('the maintainer lookup gets the package name', () => {
+    const seen: string[] = []
+    buildAccrualInputs(attributionFor(1000), (pkg) => {
+      seen.push(pkg)
+      return []
+    })
+    expect(seen).toEqual(['ms'])
+  })
+
+  test.each([1, 7, 1000])('rows still sum to priceMicro for k = %i', (k) => {
+    for (let count = 0; count <= 3; count++) {
+      const names = Array.from({ length: count }, (_, i) => `ens:m${i}.eth`)
+      const rows = buildAccrualInputs(attributionFor(1000 * k), () => names)
+      expect(rows.reduce((sum, r) => sum + r.amountMicro, 0)).toBe(1000 * k)
+    }
   })
 })
 
