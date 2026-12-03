@@ -3,6 +3,10 @@
 This file lists merged changes. The session log is not in this repository.
 
 ## 2026-12-03
+- #166 `e9322b6`: AuPM syncs the maintainers of each reviewed package from their funding links,
+  each night and on `POST /api/v1/maintainers/sync`. `aupm maintainer check <package>` runs the
+  sync. The routes and the nightly step run only when `ENS_CHAIN` and `ENS_RPC_URL` are set.
+  Tag `v0.2.20`.
 - #163 `03979c2`: `proxy/src/maintainers/ens.ts` reads the Algorand payout address (coin type
   283) of an ENS name through the ENSv2 universal resolver. New dependency `viem` 2.58.8.
 - #164 `87c9570`: the maintainer share goes to the onboarded maintainers of a package, split
