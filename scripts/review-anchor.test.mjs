@@ -24,7 +24,13 @@ const FIELDS = {
 }
 
 test('checkScopeAllowedOnNetwork refuses an unread scope off TestNet', () => {
-  for (const scope of ['unread: testnet rehearsal', 'UNREAD', '  Unread rehearsal']) {
+  for (const scope of [
+    'unread: testnet rehearsal',
+    'UNREAD',
+    '  Unread rehearsal',
+    'read: unread: demo; install scripts: none; findings: none; first review',
+    'read:UNREAD demo',
+  ]) {
     assert.throws(() => checkScopeAllowedOnNetwork(scope, 'mainnet'), /TestNet-only/)
     assert.throws(() => checkScopeAllowedOnNetwork(scope, 'localnet'), /TestNet-only/)
     assert.doesNotThrow(() => checkScopeAllowedOnNetwork(scope, 'testnet'))

@@ -229,8 +229,8 @@ export function checkIntegrityMatchesNpm(note, npmIntegrity) {
   }
 }
 
-/** A scope that starts with the word "unread" marks a TestNet rehearsal review. */
-const UNREAD_SCOPE = /^\s*unread\b/i
+/** "unread" at the start, also after "read: ", marks a TestNet rehearsal review. */
+const UNREAD_SCOPE = /^\s*(?:read:\s*)?unread\b/i
 
 /**
  * Throws when an unread rehearsal review would be recorded anywhere except TestNet
