@@ -17,6 +17,7 @@ import db, {
   type AuditorKeyRow,
   type BacklogRow,
   type BatchRow,
+  type MaintainerRow,
   type PayeeRow,
   type PayoutRow,
 } from './schema.js'
@@ -91,7 +92,7 @@ export function writeAccruals(
   now: number = Date.now(),
   holdMs: number = HOLD_MS,
 ): number {
-  const inputs = buildAccrualInputs(attribution)
+  const inputs = buildAccrualInputs(attribution, activeMaintainers)
   if (inputs.length === 0) return 0
 
   let written = 0
@@ -615,6 +616,52 @@ export function getPayee(identity: string): PayeeRow | undefined {
 
 export function listPayees(): PayeeRow[] {
   return db.prepare<[], PayeeRow>('SELECT * FROM payees ORDER BY identity').all()
+}
+
+const activeMaintainersStmt = db.prepare<[string], { identity: string }>(
+  'SELECT identity FROM maintainers WHERE pkg = ? AND revoked_at IS NULL ORDER BY identity',
+)
+
+/** The identities of the active, onboarded maintainers of a package. */
+export function activeMaintainers(pkg: string): string[] {
+  return activeMaintainersStmt.all(pkg).map((row) => row.identity)
+}
+
+const upsertMaintainerStmt = db.prepare<[string, string, string, number]>(
+  `INSERT INTO maintainers (pkg, identity, source, onboarded_at, revoked_at)
+   VALUES (?, ?, ?, ?, NULL)
+   ON CONFLICT (pkg, identity) DO UPDATE SET
+     source = excluded.source,
+     onboarded_at = CASE WHEN maintainers.revoked_at IS NULL
+                         THEN maintainers.onboarded_at ELSE excluded.onboarded_at END,
+     revoked_at = NULL`,
+)
+
+/**
+ * Onboards a maintainer of a package. A second call keeps the first
+ * `onboarded_at`. A call for a revoked row clears `revoked_at` and sets a new
+ * `onboarded_at`.
+ */
+export function upsertMaintainer(
+  pkg: string,
+  identity: string,
+  source: MaintainerRow['source'],
+  now: number,
+): void {
+  upsertMaintainerStmt.run(pkg, canonicalizeIdentity(identity), source, now)
+}
+
+/** Ends the accruals to a maintainer of a package. The row stays for the record. */
+export function revokeMaintainer(pkg: string, identity: string, now: number): void {
+  db.prepare<[number, string, string]>(
+    'UPDATE maintainers SET revoked_at = ? WHERE pkg = ? AND identity = ? AND revoked_at IS NULL',
+  ).run(now, pkg, canonicalizeIdentity(identity))
+}
+
+export function listMaintainers(pkg: string): MaintainerRow[] {
+  return db
+    .prepare<[string], MaintainerRow>('SELECT * FROM maintainers WHERE pkg = ? ORDER BY identity')
+    .all(pkg)
 }
 
 const touchPayeeStmt = db.prepare<[number, string]>(

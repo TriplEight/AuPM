@@ -182,15 +182,30 @@ export function splitPoolShare(amountMicro: number, payees: string[]): PoolShare
   return shares
 }
 
+/** The onboarded maintainer identities of one package. */
+export type MaintainersOf = (pkg: string) => string[]
+
+/** No package has an onboarded maintainer: the maintainer share goes to treasury. */
+export const NO_MAINTAINERS: MaintainersOf = () => []
+
+function isPayeeName(name: string): boolean {
+  return name !== OPS_IDENTITY && name !== TREASURY_IDENTITY
+}
+
 /**
- * The payees of one pool role of one package. Only the reviewer line has a
- * payee today: the reviewer of the review record. Never `ops` or `treasury`.
- * Contributor and maintainer are not onboarded, so they have no payee.
+ * The payees of one pool role of one package. The reviewer line pays the
+ * reviewer of the review record. The maintainer line pays the onboarded
+ * maintainers of the package. Never `ops` or `treasury`. The contributor
+ * share has no payee.
  */
-function payeesOf(role: PoolRole, entry: AttributionEntry): string[] {
+function payeesOf(role: PoolRole, entry: AttributionEntry, maintainersOf: MaintainersOf): string[] {
+  if (role === 'maintainer') {
+    const names = maintainersOf(entry.pkg).map((name) => name.toLowerCase())
+    return [...new Set(names)].filter(isPayeeName)
+  }
   if (role !== 'reviewer' || entry.auditor === null) return []
   const name = entry.auditor.toLowerCase()
-  return name === OPS_IDENTITY || name === TREASURY_IDENTITY ? [] : [name]
+  return isPayeeName(name) ? [name] : []
 }
 
 /**
@@ -201,6 +216,7 @@ function packageRows(
   route: Attribution['route'],
   entry: AttributionEntry,
   scale: number,
+  maintainersOf: MaintainersOf,
 ): AccrualInput[] {
   const base = { route, pkg: entry.pkg, version: entry.version }
   const rows: AccrualInput[] = [
@@ -222,7 +238,10 @@ function packageRows(
     },
   ]
   for (const role of POOL_ROLES) {
-    for (const share of splitPoolShare(POOL_SHARE_PER_1000[role], payeesOf(role, entry))) {
+    for (const share of splitPoolShare(
+      POOL_SHARE_PER_1000[role],
+      payeesOf(role, entry, maintainersOf),
+    )) {
       rows.push({ ...base, role, ...share, amountMicro: share.amountMicro * scale, held: true })
     }
   }
@@ -237,9 +256,10 @@ function packageRows(
  * `attribution.packages` pays the same amount. Each package gets its own
  * exact shares of the 1,000 split, times k: cut 200 and ops 50 off the top,
  * then the pool of that exact `name@version` (reviewer line 400, contributor
- * 100, maintainer 250). A pool role with no payee goes to treasury as
- * `unallocated`. The rows of a request sum to `priceMicro` exactly. Money is
- * integer micro-units.
+ * 100, maintainer 250). The maintainer share is split between the package's
+ * onboarded maintainers, with the remainder to treasury. A pool role with no
+ * payee goes to treasury as `unallocated`. The rows of a request sum to
+ * `priceMicro` exactly. Money is integer micro-units.
  *
  * WARNING: never call this for a free request. Returns `[]` when
  * `priceMicro` is 0 or `packages` is empty, so the ledger writer never
@@ -250,7 +270,10 @@ function packageRows(
  * ledgered amount from ever disagreeing. A caller with a mismatched price has a bug
  * upstream; this never silently reconciles it.
  */
-export function buildAccrualInputs(attribution: Attribution): AccrualInput[] {
+export function buildAccrualInputs(
+  attribution: Attribution,
+  maintainersOf: MaintainersOf = NO_MAINTAINERS,
+): AccrualInput[] {
   if (attribution.priceMicro === 0) return []
   const packages = sortPackages(attribution.packages)
   if (packages.length === 0) return []
@@ -264,5 +287,5 @@ export function buildAccrualInputs(attribution: Attribution): AccrualInput[] {
         `multiplier each (expected a multiple of ${baseMicro})`,
     )
   }
-  return packages.flatMap((entry) => packageRows(attribution.route, entry, scale))
+  return packages.flatMap((entry) => packageRows(attribution.route, entry, scale, maintainersOf))
 }

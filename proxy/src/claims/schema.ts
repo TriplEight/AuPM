@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import type { Attribution, AttributionEntry } from '../attest/attribution.js'
 import db from '../db.js'
-import { buildAccrualInputs, holdMsFromEnv } from './attribution-rules.js'
+import { buildAccrualInputs, holdMsFromEnv, NO_MAINTAINERS } from './attribution-rules.js'
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS accruals (
@@ -200,11 +200,14 @@ function rebuildOpenPayment(insert: Database.Statement, rows: OpenAccrual[], hol
   const { settle_txid: txid, route } = rows[0] as OpenAccrual
   const { priceMicro, packages } = openPackages(rows)
   const createdAt = Math.min(...rows.map((row) => row.created_at))
-  const inputs = buildAccrualInputs({
-    route: route as Attribution['route'],
-    priceMicro,
-    packages: packages.map(({ pkg, version, auditor }) => ({ pkg, version, auditor })),
-  })
+  const inputs = buildAccrualInputs(
+    {
+      route: route as Attribution['route'],
+      priceMicro,
+      packages: packages.map(({ pkg, version, auditor }) => ({ pkg, version, auditor })),
+    },
+    NO_MAINTAINERS,
+  )
   const total = inputs.reduce((sum, input) => sum + input.amountMicro, 0)
   if (total !== priceMicro) {
     throw new Error(
@@ -319,6 +322,19 @@ db.exec(`
   )
 `)
 
+// One row per onboarded maintainer of a package. `source` tells which link
+// proved the maintainer. A set `revoked_at` ends the accruals to this identity.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS maintainers (
+    pkg          TEXT NOT NULL,
+    identity     TEXT NOT NULL,
+    source       TEXT NOT NULL CHECK (source IN ('npm', 'repo')),
+    onboarded_at INTEGER NOT NULL,
+    revoked_at   INTEGER,
+    PRIMARY KEY (pkg, identity)
+  )
+`)
+
 // One row per review key of an auditor. A key signs the review anchors of that identity
 // from the round `valid_from_round` to the round `valid_until_round`, both included.
 // NULL in `valid_until_round` means the key is open. An identity has at most one open
@@ -389,6 +405,15 @@ export type PayeeRow = {
   onboarded_at: number
   last_optin_check: number
   last_payout_at: number | null
+}
+
+export type MaintainerRow = {
+  pkg: string
+  identity: string
+  source: 'npm' | 'repo'
+  onboarded_at: number
+  /** NULL while the maintainer is active. */
+  revoked_at: number | null
 }
 
 export type AuditorKeyRow = {
