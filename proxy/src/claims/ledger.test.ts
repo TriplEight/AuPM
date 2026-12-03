@@ -20,7 +20,7 @@ const {
   forfeitShares,
   freezeShares,
   getAccrualsForTxid,
-  getEarningsForLogin,
+  getEarningsForIdentity,
   getPayee,
   groupForCredit,
   listBatchPayouts,
@@ -181,10 +181,10 @@ describe('writeAccruals: repo column', () => {
   })
 })
 
-describe('getEarningsForLogin', () => {
+describe('getEarningsForIdentity', () => {
   test('reports accrued totals per role for a login', () => {
     writeAccruals(LOCKFILE_ATTRIBUTION, 'TXID-EARN', NOW, HOLD)
-    const earnings = getEarningsForLogin('alice')
+    const earnings = getEarningsForIdentity('github:alice')
     expect(earnings.identity).toBe('github:alice')
     // alice reviewed ms and chalk: 2 reviewer lines of 400
     expect(earnings.roles).toEqual([{ role: 'reviewer', accruedMicro: 800 }])
@@ -193,12 +193,12 @@ describe('getEarningsForLogin', () => {
 
   test("never exposes another identity's data", () => {
     writeAccruals(LOCKFILE_ATTRIBUTION, 'TXID-EARN-2', NOW, HOLD)
-    expect(getEarningsForLogin('alice').totalAccruedMicro).toBe(800)
-    expect(getEarningsForLogin('bob').totalAccruedMicro).toBe(400)
+    expect(getEarningsForIdentity('github:alice').totalAccruedMicro).toBe(800)
+    expect(getEarningsForIdentity('github:bob').totalAccruedMicro).toBe(400)
   })
 
   test('an unknown login reports zeros, no payout address and null times', () => {
-    expect(getEarningsForLogin('nobody', NOW)).toEqual({
+    expect(getEarningsForIdentity('github:nobody', NOW)).toEqual({
       identity: 'github:nobody',
       roles: [],
       totalAccruedMicro: 0,
@@ -214,10 +214,10 @@ describe('getEarningsForLogin', () => {
 
   test('a share is held one millisecond before unlock_at and matured at unlock_at', () => {
     writeAccruals(SINGLE_ALICE, 'TXID-EDGE', NOW, HOLD)
-    const before = getEarningsForLogin('alice', NOW + HOLD - 1)
+    const before = getEarningsForIdentity('github:alice', NOW + HOLD - 1)
     expect(before.heldMicro).toBe(400)
     expect(before.maturedUnpaidMicro).toBe(0)
-    const at = getEarningsForLogin('alice', NOW + HOLD)
+    const at = getEarningsForIdentity('github:alice', NOW + HOLD)
     expect(at.heldMicro).toBe(0)
     expect(at.maturedUnpaidMicro).toBe(400)
   })
@@ -225,7 +225,7 @@ describe('getEarningsForLogin', () => {
   test('a frozen share counts as frozen, not as held or matured', () => {
     writeAccruals(SINGLE_ALICE, 'TXID-FROZEN', NOW, HOLD)
     freezeShares({ pkg: 'ms', version: '2.1.3', role: 'reviewer' }, NOW)
-    const earnings = getEarningsForLogin('alice', NOW + HOLD + 1)
+    const earnings = getEarningsForIdentity('github:alice', NOW + HOLD + 1)
     expect(earnings.frozenMicro).toBe(400)
     expect(earnings.heldMicro).toBe(0)
     expect(earnings.maturedUnpaidMicro).toBe(0)
@@ -241,10 +241,10 @@ describe('getEarningsForLogin', () => {
       addresses: { 'github:alice': 'ALICE-ADDR' },
     })
     const now = NOW + HOLD
-    const pending = getEarningsForLogin('alice', now)
+    const pending = getEarningsForIdentity('github:alice', now)
     expect(pending.paidMicro).toBe(0)
     recordBatchCreditTxid(APP, 1, 'CREDIT-TXID', 4242)
-    const paid = getEarningsForLogin('alice', now)
+    const paid = getEarningsForIdentity('github:alice', now)
     expect(paid.paidMicro).toBe(400)
     expect(paid.maturedUnpaidMicro).toBe(0)
     expect(paid.heldMicro).toBe(0)
@@ -253,13 +253,13 @@ describe('getEarningsForLogin', () => {
 
   test('reports the payout address as set and the opt-in check time, never the address', () => {
     upsertPayee('github:alice', 'ALICE-ADDR', 0, 0)
-    expect(getEarningsForLogin('alice', NOW)).toMatchObject({
+    expect(getEarningsForIdentity('github:alice', NOW)).toMatchObject({
       payoutAddressSet: true,
       lastOptinCheckAt: null,
     })
     touchPayeeOptInCheck('github:alice', 77)
-    expect(getEarningsForLogin('alice', NOW).lastOptinCheckAt).toBe(77)
-    expect(JSON.stringify(getEarningsForLogin('alice', NOW))).not.toContain('ALICE-ADDR')
+    expect(getEarningsForIdentity('github:alice', NOW).lastOptinCheckAt).toBe(77)
+    expect(JSON.stringify(getEarningsForIdentity('github:alice', NOW))).not.toContain('ALICE-ADDR')
   })
 
   test('is case-insensitive and skips a slashed share', () => {
@@ -269,10 +269,54 @@ describe('getEarningsForLogin', () => {
       NOW,
       HOLD,
     )
-    expect(getEarningsForLogin('ALICE').totalAccruedMicro).toBe(400)
+    expect(getEarningsForIdentity('github:ALICE').totalAccruedMicro).toBe(400)
     freezeShares({ pkg: 'ms', version: '2.1.3', role: 'reviewer' }, NOW)
     slashShares({ pkg: 'ms', version: '2.1.3' })
-    expect(getEarningsForLogin('alice').totalAccruedMicro).toBe(0)
+    expect(getEarningsForIdentity('github:alice').totalAccruedMicro).toBe(0)
+  })
+})
+
+describe('getEarningsForIdentity for an ENS identity', () => {
+  const ENS_ATTRIBUTION: Attribution = {
+    route: 'single-attest',
+    priceMicro: 1000,
+    packages: [{ pkg: 'ms', version: '2.1.3', auditor: 'github:alice' }],
+  }
+
+  test('an unknown ENS name reports zeros and no payout address', () => {
+    expect(getEarningsForIdentity('ens:nobody.eth', NOW)).toEqual({
+      identity: 'ens:nobody.eth',
+      roles: [],
+      totalAccruedMicro: 0,
+      heldMicro: 0,
+      maturedUnpaidMicro: 0,
+      frozenMicro: 0,
+      paidMicro: 0,
+      payoutAddressSet: false,
+      lastOptinCheckAt: null,
+      lastPayoutAt: null,
+    })
+  })
+
+  test('a maintainer accrual is held before unlock_at and matured after', () => {
+    upsertMaintainer('ms', 'ens:alice.eth', 'npm', 10)
+    upsertPayee('ens:alice.eth', 'ALICE-ADDR', 0, 0)
+    writeAccruals(ENS_ATTRIBUTION, 'TXID-ENS', NOW, HOLD)
+    const before = getEarningsForIdentity('ens:alice.eth', NOW + HOLD - 1)
+    expect(before.roles).toEqual([{ role: 'maintainer', accruedMicro: 250 }])
+    expect(before.heldMicro).toBe(250)
+    expect(before.maturedUnpaidMicro).toBe(0)
+    const after = getEarningsForIdentity('ens:alice.eth', NOW + HOLD)
+    expect(after.heldMicro).toBe(0)
+    expect(after.maturedUnpaidMicro).toBe(250)
+  })
+
+  test('the identity is case-insensitive', () => {
+    upsertMaintainer('ms', 'ens:alice.eth', 'npm', 10)
+    writeAccruals(ENS_ATTRIBUTION, 'TXID-ENS-CASE', NOW, HOLD)
+    expect(getEarningsForIdentity('ENS:Alice.ETH', NOW)).toEqual(
+      getEarningsForIdentity('ens:alice.eth', NOW),
+    )
   })
 })
 
@@ -534,7 +578,7 @@ describe('payees', () => {
 
     expect(getPayee('github:alice')?.last_payout_at).toBe(4242)
     expect(getPayee('github:bob')?.last_payout_at).toBeNull()
-    expect(getEarningsForLogin('alice', NOW).paidMicro).toBe(400)
+    expect(getEarningsForIdentity('github:alice', NOW).paidMicro).toBe(400)
   })
 })
 

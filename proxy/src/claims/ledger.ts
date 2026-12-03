@@ -175,13 +175,13 @@ export interface Earnings {
 }
 
 /**
- * The earnings of one GitHub login in integer micro-USDC: accrued per role,
- * and the payee shares split into held, matured and unpaid, frozen and paid.
+ * The earnings of one identity (`github:<login>` or `ens:<name>`) in integer micro-USDC:
+ * accrued per role, and the payee shares split into held, matured and unpaid, frozen and paid.
  * Public and free. It reports only this identity's own data. It never
  * returns the payout address, only whether one is set.
  */
-export function getEarningsForLogin(login: string, now: number = Date.now()): Earnings {
-  const identity = canonicalizeIdentity(`github:${login}`)
+export function getEarningsForIdentity(rawIdentity: string, now: number = Date.now()): Earnings {
+  const identity = canonicalizeIdentity(rawIdentity)
   const roles: RoleEarnings[] = sumAccrualsByIdentityAndRole
     .all(identity)
     .map((row) => ({ role: row.role, accruedMicro: row.total }))
