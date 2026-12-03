@@ -14,6 +14,7 @@
 import algosdk from 'algosdk'
 import { NETWORK, PAY_TO, USDC_ASA_ID } from '../config.js'
 import db from '../db.js'
+import { buildSyncDeps } from '../maintainers/wiring.js'
 import { readSecret } from '../secret.js'
 import { backupDatabase } from './backup.js'
 import { buildAlgodCreditClient, type CreditChainClient } from './credit.js'
@@ -126,6 +127,7 @@ export function buildRealNightlyDeps(): NightlyDeps {
       BigInt(USDC_ASA_ID),
     ),
     assertGenesisMatches: buildGenesisGuard(algodServer, algodToken, indexerUrl, indexerToken),
+    maintainerSync: buildSyncDeps(process.env),
     push: buildNightlyPush(process.env),
   }
 }

@@ -93,7 +93,9 @@ describe('buildRoutes', () => {
       expect(text).toContain('Split 40/10/25/20/5')
       expect(text).not.toContain('30/10/20/25/10/5')
       expect(text).not.toContain('70% to the operator')
-      expect(text).toContain('their 35% goes to the treasury')
+      expect(text).toContain('onboarded maintainers, split equally, else to the treasury')
+      expect(text).toContain('The contributor share goes to the treasury')
+      expect(text).not.toContain('their 35%')
       expect(text).not.toContain(OPS_SHARE_MISATTRIBUTED_TO_MAINTAINER)
     }
   })

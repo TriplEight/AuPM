@@ -86,6 +86,10 @@ export const getReviewsByReviewer = db.prepare<[string], StatusRow>(
    ORDER BY pkg, version`,
 )
 
+export const listReviewedPackages = db.prepare<[], { pkg: string }>(
+  "SELECT DISTINCT pkg FROM audit_status WHERE status = 'COMMUNITY_REVIEWED' ORDER BY pkg",
+)
+
 export const upsertStatus = db.prepare<
   [
     string,

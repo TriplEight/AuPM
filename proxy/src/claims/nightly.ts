@@ -18,6 +18,8 @@
 // chain call.
 
 import { NETWORK, PAY_TO } from '../config.js'
+import { listReviewedPackages } from '../db.js'
+import { type SyncDeps, syncPackageMaintainers } from '../maintainers/sync.js'
 import { type CreditChainClient, runCreditStep } from './credit.js'
 import { matureUnpaidTotal, recordBacklog } from './ledger.js'
 import { compareLedger, type RouterChainReader, readLedgerSide } from './ledger-check.js'
@@ -50,6 +52,9 @@ export interface NightlyDeps {
    * (genesis.ts's assertGenesisMatchesNetwork); tests stub it directly.
    */
   assertGenesisMatches: () => void | Promise<void>
+  /** Reads funding links and ENS records for the maintainer sync. null when
+   * ENS_CHAIN or ENS_RPC_URL is unset — the sync step then logs one line and is skipped. */
+  maintainerSync?: SyncDeps | null
   env?: NodeJS.ProcessEnv
   log?: (line: string) => void
   /** The clock in ms. Defaults to `Date.now`. */
@@ -104,6 +109,13 @@ export async function runNightly(deps: NightlyDeps): Promise<NightlyRunSummary> 
   const backupPath = deps.backup()
   log(`aupm-nightly: backed up to ${backupPath}`)
 
+  if (deps.maintainerSync) {
+    const synced = await syncReviewedMaintainers(deps.maintainerSync, clock(), log)
+    log(`aupm-nightly: maintainer sync ${synced.packages} package(s), ${synced.failed} failed`)
+  } else {
+    log('aupm-nightly: maintainer sync skipped — ENS_CHAIN and ENS_RPC_URL are not both set')
+  }
+
   if (!env.PAYMENT_ROUTER_APP_ID) {
     return skipForConfig(log, 'PAYMENT_ROUTER_APP_ID is unset')
   }
@@ -122,6 +134,30 @@ export async function runNightly(deps: NightlyDeps): Promise<NightlyRunSummary> 
   const backlog = checkBacklog(log, clock())
   const alert = [backlog.alert, ledgerAlert].filter((text) => text !== null).join('; ')
   return { configSkip: null, alert: alert || null, backlog: backlog.backlog }
+}
+
+/**
+ * Syncs the maintainers of every package that has a COMMUNITY_REVIEWED version, one by one.
+ * A failure for one package is logged and counted; it never stops the others or the job.
+ */
+export async function syncReviewedMaintainers(
+  deps: SyncDeps,
+  now: number,
+  log: (line: string) => void = console.log,
+): Promise<{ packages: number; failed: number }> {
+  const packages = listReviewedPackages.all().map((row) => row.pkg)
+  let failed = 0
+  for (const pkg of packages) {
+    try {
+      await syncPackageMaintainers(pkg, deps, now)
+    } catch (err) {
+      failed += 1
+      log(
+        `aupm-nightly: maintainer sync failed for ${pkg} — ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+  }
+  return { packages: packages.length, failed }
 }
 
 /** A skipped inflow younger than this raises the ledger alert. Older ones stay in the log. */

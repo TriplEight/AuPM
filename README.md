@@ -37,8 +37,9 @@ agents and CI pipelines choose and install most packages, and no person sees tha
 Have you ever thought you can thank the open source you use as you install it, $0.01 at
 a time (from $0.001)? Add `--donate` to an install. AuPM pays for a human review of each
 reviewed package in your lockfile. The donation pays the auditors of that exact version (40%),
-the treasury (20%) and ops (5%). The contributor (10%) and maintainer (25%) shares go to the
-treasury until those roles are onboarded. See [How donations work](#how-donations-work).
+the treasury (20%) and ops (5%). The maintainer share (25%) goes to the onboarded maintainers
+of the package, split equally, else to the treasury. The contributor share (10%) goes to the
+treasury. See [How donations work](#how-donations-work).
 
 ## Try it in 30 seconds
 
@@ -139,13 +140,14 @@ aupm verify attestation.json --lockfile package-lock.json --keys aupm-keys.json
 ## Early days: come build it with us
 
 AuPM is at an early stage. It runs on Algorand MainNet, and donations settle there. Many
-steps are still manual, and only the auditor and ops roles are paid today.
+steps are still manual. The auditor and ops roles are paid. A maintainer is paid after the
+maintainer onboards (see "For maintainers").
 If one of these fits you, please join:
 
 - **Review packages.** Read a tarball, record your review, and get paid for it. See
   "For auditors" below.
-- **Maintain a package?** Tell us in an issue. The maintainer share is planned, not live.
-  Your input decides how it works.
+- **Maintain a package?** See "For maintainers" below. Link your ENS name to your package and
+  receive the maintainer share.
 - **Suggest a change.** Open an issue. The project takes issues only. See
   [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Try it.** Point npm at `https://aupm.fyi/` and tell us what breaks.
@@ -202,8 +204,22 @@ Split, per donation:
 Treasury and ops come off the top. The other 75% goes to a pool for the exact package version.
 A pool share with no payee goes to treasury, never to ops.
 
-The contributor and maintainer roles are not onboarded yet. Until then, their shares (35%) go to
-the treasury. TestNet runs the same split.
+The maintainer share goes to the onboarded maintainers of the package, split equally. A package
+with no onboarded maintainer sends that share to the treasury. The contributor share goes to the
+treasury. TestNet runs the same split.
+
+### For maintainers
+
+A maintainer of a reviewed package can receive the maintainer share (25%).
+
+1. Add `custom: https://aupm.fyi/maintainer/<you>.eth` to `.github/FUNDING.yml` in the package
+   repository. Or put the same URL in `funding` in `package.json`.
+2. On your ENS name, set the Algorand address (coin type 283).
+3. Opt that address in to USDC.
+4. Run `aupm maintainer check <package>`. It checks the links and the address at once.
+
+The nightly job reads the links again. If you remove the link, new payments stop paying you.
+A package with no onboarded maintainer sends the maintainer share to the treasury.
 
 ### Trust model
 

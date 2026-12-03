@@ -97,8 +97,9 @@ Plain `npm install` never donates. `aupm install` donates only with `--donate`, 
 
 Each donation pays for human review. The split is 40/10/25/20/5. Treasury (20%) and ops (5%)
 come off the top. The other 75% goes to a pool for the exact package version: the reviewer line
-(40%), the contributor (10%) and the maintainer (25%). The contributor and maintainer roles are
-not onboarded yet. Until then, their shares (35%) go to the treasury. See
+(40%), the contributor (10%) and the maintainer (25%). The maintainer share goes to the
+onboarded maintainers of the package, split equally, else to the treasury. The contributor share
+goes to the treasury. See
 [Where the money goes](../README.md#where-the-money-goes).
 
 | Status | Meaning |
@@ -114,8 +115,9 @@ A donor pays 0.01 USDC (x1, the default) for each reviewed package in a lockfile
 
 The split is 40/10/25/20/5. Treasury (20%) and ops (5%) come off the top. The other 75% goes to
 a pool for the exact package version: the reviewer line (40%), the contributor (10%) and the
-maintainer (25%). The contributor and maintainer roles are not onboarded yet. Until then, their
-shares (35%) go to the treasury. See [Where the money goes](../README.md#where-the-money-goes).
+maintainer (25%). The maintainer share goes to the onboarded maintainers
+of the package, split equally, else to the treasury. The contributor share goes to the treasury.
+See [Where the money goes](../README.md#where-the-money-goes).
 
 A donation happens only when you opt in.
 
@@ -391,6 +393,22 @@ NOTE: this audit process is the MVP version. It will change soon, after the audi
      Without `--address`, the command asks you to add it.
    - If no payout address is set, the `Next step:` line tells you to send the address to the
      ops (step 1).
+
+## 6. Maintainer
+
+A maintainer of a reviewed package can receive the maintainer share (25%).
+
+### Procedure
+
+1. Add this line to `.github/FUNDING.yml` in the package repository:
+   `custom: https://aupm.fyi/maintainer/<you>.eth`.
+   You can put the same URL in `funding` in `package.json` instead.
+2. On your ENS name, set the Algorand address (coin type 283).
+3. Opt that address in to USDC.
+4. Run `aupm maintainer check <package>`. It shows each maintainer and the payout state.
+
+The nightly job syncs the links of every reviewed package. A removed link ends new accruals.
+Without an onboarded maintainer, the maintainer share goes to the treasury.
 
 ## Help
 
