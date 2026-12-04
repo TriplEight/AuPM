@@ -15,6 +15,7 @@ import { createClaimsRouter } from './claims/routes.js'
 import { ATTEST_SIGNING_KEY_VALID_FROM, getAttestationSigningKey, ISSUER } from './config.js'
 import { buildLlmsTxt, buildX402Descriptor } from './discovery.js'
 import { buildFrontPage } from './front-page.js'
+import { createMaintainerPageRouter } from './maintainers/page.js'
 import { createMaintainerRouter, type MaintainerRoutesOptions } from './maintainers/routes.js'
 import { proxyToNpm } from './proxy.js'
 import type { AttestRoutesOptions } from './routes/attest.js'
@@ -177,6 +178,9 @@ export function createApp(
   // always be able to see what they are owed. Mounted before
   // the payment gate, alongside /api/v1/status above.
   app.route('/', createClaimsRouter())
+
+  // Free maintainer link page, always mounted. Funding links point here.
+  app.route('/', createMaintainerPageRouter())
 
   // Free maintainer routes, mounted only when the ENS reader is configured.
   if (options.maintainers) app.route('/', createMaintainerRouter(options.maintainers))

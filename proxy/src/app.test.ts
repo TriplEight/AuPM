@@ -180,6 +180,18 @@ describe('front page', () => {
     }
   })
 
+  test('GET /maintainer/<name> is served by the proxy, not npm', async () => {
+    const spy = vi.spyOn(globalThis, 'fetch')
+    try {
+      const res = await app.request('/maintainer/alice.eth')
+      expect(res.status).toBe(200)
+      expect(await res.text()).toContain('alice.eth')
+      expect(spy).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   test.each(['/ms', '/lodash'])('%s still passes through to npm', async (path) => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 200 }))
     try {
