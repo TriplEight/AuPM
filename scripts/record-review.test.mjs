@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { maintainerSyncVia, runRecordReview } from './record-review.mjs'
+import { anchorTxidFrom, maintainerSyncVia, runRecordReview } from './record-review.mjs'
 import { encodeReviewNote } from './review-anchor.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -404,4 +404,14 @@ test('a new-key anchor confirmed before its start round is refused', async () =>
 test('a new-key anchor confirmed at its start round is recorded', async () => {
   const written = await recordWith(senderTx('ADDR2', 151n), ROTATED_KEYS)
   assert.equal(written[0][3], 'ADDR2')
+})
+
+test('anchorTxidFrom skips the values of --network and --issuer', () => {
+  assert.equal(anchorTxidFrom(['--network', 'testnet', 'TXID']), 'TXID')
+  assert.equal(anchorTxidFrom(['TXID', '--network', 'testnet']), 'TXID')
+  assert.equal(
+    anchorTxidFrom(['--issuer', 'https://x.example', '--network', 'testnet', 'TXID']),
+    'TXID',
+  )
+  assert.equal(anchorTxidFrom(['--network', 'testnet']), undefined)
 })
