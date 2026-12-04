@@ -47,7 +47,6 @@ const dataAbi = [
 ] as const
 
 const NULL_RESOLVER_ERRORS = new Set([
-  'HttpError',
   'ResolverError',
   'ResolverNotContract',
   'ResolverNotFound',
@@ -56,9 +55,13 @@ const NULL_RESOLVER_ERRORS = new Set([
 
 /** An ENS lookup failed at the RPC or resolver level. */
 export class EnsLookupError extends Error {
+  readonly reason: string
+
   constructor(operation: string, cause: unknown) {
-    super(`ENS lookup failed (${operation}): ${shortMessage(cause)}. Check the RPC endpoint.`)
+    const reason = shortMessage(cause)
+    super(`ENS lookup failed (${operation}): ${reason}. Retry, or set ENS_RPC_URL.`)
     this.name = 'EnsLookupError'
+    this.reason = reason
   }
 }
 

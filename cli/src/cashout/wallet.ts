@@ -1,8 +1,9 @@
 // cli/src/cashout/wallet.ts
 //
 // The EVM signer for `aupm maintainer cashout`: the first account of a BIP-39 phrase.
-import { createPublicClient, createWalletClient, defineChain, http } from 'viem'
+import { createPublicClient, createWalletClient, http } from 'viem'
 import { mnemonicToAccount } from 'viem/accounts'
+import type { CashoutChain } from './chains.js'
 import type { UniswapTx } from './uniswap.js'
 
 export interface EvmWallet {
@@ -11,15 +12,18 @@ export interface EvmWallet {
   send(tx: UniswapTx): Promise<`0x${string}`>
 }
 
-/** Opens a wallet on one chain. Throws when a transaction reverts. */
-export function openViemWallet(mnemonic: string, rpcUrl: string, chainId: number): EvmWallet {
+/**
+ * Opens a wallet on one chain. Throws when a transaction reverts.
+ *
+ * @param rpcUrl - RPC URL override; the public RPC of the chain when undefined.
+ */
+export function openViemWallet(
+  mnemonic: string,
+  rpcUrl: string | undefined,
+  target: CashoutChain,
+): EvmWallet {
   const account = mnemonicToAccount(mnemonic)
-  const chain = defineChain({
-    id: chainId,
-    name: `evm-${chainId}`,
-    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
-    rpcUrls: { default: { http: [rpcUrl] } },
-  })
+  const chain = target.viem
   const wallet = createWalletClient({ account, chain, transport: http(rpcUrl) })
   const reader = createPublicClient({ chain, transport: http(rpcUrl) })
   return {
