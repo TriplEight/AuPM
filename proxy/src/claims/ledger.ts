@@ -608,6 +608,13 @@ export function upsertPayee(
   upsertPayeeStmt.run(canonicalizeIdentity(identity), payoutAddress, onboardedAt, checkedAt)
 }
 
+const deletePayeeStmt = db.prepare<[string]>('DELETE FROM payees WHERE identity = ?')
+
+/** Removes the payee row of an identity. Its balance stays in the ledger, unpaid. */
+export function deletePayee(identity: string): void {
+  deletePayeeStmt.run(canonicalizeIdentity(identity))
+}
+
 export function getPayee(identity: string): PayeeRow | undefined {
   return db
     .prepare<[string], PayeeRow>('SELECT * FROM payees WHERE identity = ?')

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { findMaintainerLinks, LinkReadError } from './links.js'
 
 const ORIGIN = 'https://issuer.example'
@@ -204,5 +204,22 @@ describe('errors', () => {
     await expect(
       findMaintainerLinks('pkg', { fetchFn, origin: ORIGIN, registryUrl: REGISTRY }),
     ).rejects.toBeInstanceOf(LinkReadError)
+  })
+})
+
+describe('read timeout', () => {
+  it('turns a fetch that never answers into a LinkReadError', async () => {
+    const spy = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort())
+    const fetchFn = ((_url: string, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        const signal = init?.signal
+        if (signal?.aborted) reject(new Error('aborted'))
+        signal?.addEventListener('abort', () => reject(new Error('aborted')))
+      })) as unknown as typeof fetch
+    await expect(
+      findMaintainerLinks('pkg', { fetchFn, origin: ORIGIN, registryUrl: REGISTRY }),
+    ).rejects.toBeInstanceOf(LinkReadError)
+    expect(spy).toHaveBeenCalledWith(30_000)
+    spy.mockRestore()
   })
 })

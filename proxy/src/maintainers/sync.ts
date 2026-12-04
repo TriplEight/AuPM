@@ -1,6 +1,7 @@
 import type { CreditChainClient } from '../claims/credit.js'
 import {
   activeMaintainers,
+  deletePayee,
   getPayee,
   listMaintainers,
   revokeMaintainer,
@@ -62,15 +63,25 @@ export function payeesOf(pkgs: Iterable<string>): PayeeEntry[] {
     .filter((entry) => entry.maintainers.length > 0)
 }
 
-type Plan = { identity: string; address: string | null; approved: boolean }
+type Plan = {
+  identity: string
+  address: string | null
+  /** The address passed the opt-in check and becomes the payee. */
+  approved: boolean
+  /** The payee row no longer matches a valid address and must go. */
+  clear: boolean
+}
 
 async function planPayee(link: FoundLink, deps: SyncDeps): Promise<Plan> {
   const identity = `${ENS_PREFIX}${link.ens}`
   const address = await readAlgorandPayout(link.ens, deps.ens)
-  if (address === null) return { identity, address, approved: false }
-  if (getPayee(identity)?.payout_address === address) return { identity, address, approved: false }
+  if (address === null) return { identity, address, approved: false, clear: true }
+  if (getPayee(identity)?.payout_address === address) {
+    return { identity, address, approved: false, clear: false }
+  }
   const status = await deps.chain.checkPayoutAddress(address)
-  return { identity, address, approved: status === 'ok' }
+  const approved = status === 'ok'
+  return { identity, address, approved, clear: !approved }
 }
 
 /**
@@ -103,6 +114,7 @@ export async function syncPackageMaintainers(
       upsertMaintainer(pkg, identity, link.source, now)
     }
     for (const plan of plans) {
+      if (plan.clear) deletePayee(plan.identity)
       if (plan.approved && plan.address !== null) {
         upsertPayee(plan.identity, plan.address, now, now)
         result.payeesUpdated.push(plan.identity)
@@ -110,15 +122,6 @@ export async function syncPackageMaintainers(
     }
   })()
 
-  const ready = new Map(
-    plans.map((p) => [
-      p.identity,
-      p.address !== null && getPayee(p.identity)?.payout_address === p.address,
-    ]),
-  )
-  result.maintainers = listActiveMaintainers(pkg).map((m) => ({
-    ...m,
-    payoutReady: ready.get(`${ENS_PREFIX}${m.ens}`) ?? false,
-  }))
+  result.maintainers = listActiveMaintainers(pkg)
   return result
 }

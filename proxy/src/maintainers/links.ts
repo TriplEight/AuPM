@@ -1,4 +1,5 @@
 import { parse as parseYaml } from 'yaml'
+import { NPM_UPSTREAM_TIMEOUT_MS } from '../proxy.js'
 import { EnsNameError, normalizeEnsName } from './ens.js'
 
 export type FoundLink = { ens: string; source: 'npm' | 'repo' }
@@ -15,7 +16,7 @@ type Reply = { status: number; text: string }
 
 async function read(url: string, fetchFn: typeof fetch): Promise<Reply> {
   try {
-    const res = await fetchFn(url)
+    const res = await fetchFn(url, { signal: AbortSignal.timeout(NPM_UPSTREAM_TIMEOUT_MS) })
     const text = await res.text()
     return { status: res.status, text }
   } catch (err) {
