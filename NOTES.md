@@ -2,6 +2,12 @@
 
 This file lists merged changes. The session log is not in this repository.
 
+## 2026-12-04
+- #176: `aupm-cli` and `aupm-mcp` 0.7.0.
+- #175 `ecfd5db`: `aupm maintainer cashout <ens-name>` reads the ENS payment preference and EVM
+  address of a maintainer and swaps USDC on that chain through the Uniswap API. Dry run by default.
+- #174 `833223e`: the deployed image is `v0.2.22`.
+
 ## 2026-12-03
 - #173 `eece05d`: `check_audit_status`, the MCP attest and paid install results, `aupm install`
   and `aupm attest` show the ENS names that receive the maintainer share. Tag `v0.2.22`.
