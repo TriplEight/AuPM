@@ -1,10 +1,10 @@
 // cli/src/cashout/uniswap.ts
 //
-// A small client for the Uniswap Trading API: check_approval, quote and swap.
+// A small client for the Uniswap Trading API: quote and swap.
 export const UNISWAP_API_BASE = 'https://trade-api.gateway.uniswap.org/v1'
 
-// Approve-then-swap without Permit2: the approval goes to the router and /swap needs no signed
-// permit. The agent header is the attribution the API asks of agent-built integrations.
+// Approve-then-swap without Permit2: the approval goes to the SwapProxy and /swap needs no signed
+// permit. The caller builds the approval itself. The agent header is the attribution the API asks of agent-built integrations.
 const AGENT_INFO = JSON.stringify({
   decision_origin: 'human_mediated',
   integration_name: 'aupm-cli',
@@ -88,16 +88,6 @@ export function uniswapClient({
   }
 
   return {
-    /** Returns the approval transaction, or null when the allowance is enough. */
-    async checkApproval(req: {
-      walletAddress: string
-      token: string
-      amount: string
-      chainId: number
-    }): Promise<UniswapTx | null> {
-      const out = await post<{ approval?: UniswapTx | null }>('/check_approval', req)
-      return out.approval ?? null
-    },
     /** Requests an EXACT_INPUT quote. */
     quote(req: QuoteRequest): Promise<QuoteResponse> {
       return post<QuoteResponse>('/quote', { type: 'EXACT_INPUT', ...req })

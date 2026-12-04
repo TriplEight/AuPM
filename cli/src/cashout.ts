@@ -1,12 +1,11 @@
 // cli/src/cashout.ts
 //
-// `aupm maintainer cashout <ens-name> [--amount <microUSDC>] [--execute]`: swaps USDC that the
-// maintainer holds on an EVM chain into the asset the ENS payment preference names, through
+// `aupm maintainer cashout <ens-name> [--amount <microUSDC>] [--execute]`: swaps USDC (the
+// whole balance without --amount) that the maintainer holds on an EVM chain into the asset the ENS payment preference names, through
 // the Uniswap Trading API. AuPM pays in Algorand USDC; moving it to an EVM chain is a
 // separate step of the maintainer.
 import { IS_TESTNET } from 'aupm-mcp/donor'
-import { proxyUrl } from 'aupm-mcp/proxy-url'
-import { createPublicClient, http, type PublicClient } from 'viem'
+import { createPublicClient, formatUnits, http, type PublicClient } from 'viem'
 import { mainnet, sepolia } from 'viem/chains'
 import {
   type CashoutChain,
@@ -14,10 +13,24 @@ import {
   NATIVE_TOKEN,
   TESTNET_CHAINS,
 } from './cashout/chains.js'
-import { readEvmAddress, readPaymentPreference } from './cashout/ens.js'
+import { EnsLookupError, readEvmAddress, readPaymentPreference } from './cashout/ens.js'
+import {
+  buildApproval,
+  type EvmReader,
+  readAllowance,
+  readBalance,
+  readDecimals,
+  readSymbol,
+} from './cashout/erc20.js'
 import { loadMaintainerMnemonic } from './cashout/key.js'
 import type { PreferenceEntry } from './cashout/preference.js'
-import { type QuoteResponse, type UniswapClient, uniswapClient } from './cashout/uniswap.js'
+import { badSwapField } from './cashout/swap-check.js'
+import {
+  type QuoteResponse,
+  type UniswapClient,
+  type UniswapTx,
+  uniswapClient,
+} from './cashout/uniswap.js'
 import { type EvmWallet, openViemWallet } from './cashout/wallet.js'
 
 export const CASHOUT_USAGE =
@@ -28,14 +41,16 @@ const SLIPPAGE_PERCENT = 0.5
 
 export interface CashoutDeps {
   fetch: typeof fetch
-  origin: string
   print: (line: string) => void
   testnet: boolean
   env: NodeJS.ProcessEnv
-  ensClient: (rpcUrl: string, testnet: boolean) => PublicClient
+  /** Builds the ENS client. An undefined RPC URL means the public RPC of the chain. */
+  ensClient: (rpcUrl: string | undefined, testnet: boolean) => PublicClient
+  /** Builds the reader of the swap chain. An undefined RPC URL means the public RPC. */
+  evmClient: (chain: CashoutChain, rpcUrl: string | undefined) => EvmReader
   readPreference: typeof readPaymentPreference
   readAddress: typeof readEvmAddress
-  openWallet: (mnemonic: string, rpcUrl: string, chainId: number) => EvmWallet
+  openWallet: (mnemonic: string, rpcUrl: string | undefined, chain: CashoutChain) => EvmWallet
 }
 
 class CashoutError extends Error {}
@@ -50,18 +65,19 @@ interface Target {
   chainId: number
   chain: CashoutChain
   tokenOut: string
-  recipient: string
+  recipient: `0x${string}`
 }
 
 function defaultDeps(): CashoutDeps {
   return {
     fetch: globalThis.fetch,
-    origin: proxyUrl(),
     print: (line) => console.log(line),
     testnet: IS_TESTNET,
     env: process.env,
     ensClient: (rpcUrl, testnet) =>
       createPublicClient({ chain: testnet ? sepolia : mainnet, transport: http(rpcUrl) }),
+    evmClient: (chain, rpcUrl) =>
+      createPublicClient({ chain: chain.viem, transport: http(rpcUrl) }),
     readPreference: readPaymentPreference,
     readAddress: readEvmAddress,
     openWallet: openViemWallet,
@@ -103,13 +119,42 @@ function requireEnv(env: NodeJS.ProcessEnv, key: string, why: string): string {
   return value
 }
 
+async function ensRead<T>(what: string, name: string, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read()
+  } catch (error) {
+    if (error instanceof EnsLookupError) {
+      throw new CashoutError(
+        `could not read ${what} of ${name}: ${error.reason}. Retry, or set ENS_RPC_URL.`,
+      )
+    }
+    throw error
+  }
+}
+
+async function chainRead<T>(what: string, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read()
+  } catch (error) {
+    throw new CashoutError(
+      `could not read ${what}: ${errorText(error)}. Retry, or set AUPM_EVM_RPC_URL.`,
+    )
+  }
+}
+
 async function pickTarget(
   args: Args,
   deps: CashoutDeps,
   client: PublicClient,
 ): Promise<Omit<Target, 'recipient'>> {
-  const entries = await deps.readPreference(args.name, client)
-  if (entries === null) throw new CashoutError('the payment-preference record is malformed')
+  const entries = await ensRead('the payment-preference record', args.name, () =>
+    deps.readPreference(args.name, client),
+  )
+  if (entries === null) {
+    throw new CashoutError(
+      `the payment-preference record of ${args.name} is malformed. Fix the record, then retry.`,
+    )
+  }
   const chains = deps.testnet ? TESTNET_CHAINS : MAINNET_CHAINS
   for (const e of entries) {
     const found = findSupported(e, chains)
@@ -117,7 +162,8 @@ async function pickTarget(
   }
   throw new CashoutError(
     `${args.name} names no supported chain with a token other than USDC. ` +
-      `Supported chain ids: ${Object.keys(chains).join(', ')}`,
+      `Supported chain ids: ${Object.keys(chains).join(', ')}. ` +
+      'Add a payment-preference entry for one of them, then retry.',
   )
 }
 
@@ -133,53 +179,95 @@ function findSupported(
   return { chainId, chain, tokenOut: e.token ?? NATIVE_TOKEN }
 }
 
-async function resolveAmount(args: Args, deps: CashoutDeps): Promise<bigint> {
-  if (args.amount !== null) return args.amount
-  const url = `${deps.origin}/api/v1/earnings/ens/${encodeURIComponent(args.name)}`
-  const res = await deps.fetch(url)
-  if (!res.ok) throw new CashoutError(`The AuPM server answered ${res.status}. Pass --amount.`)
-  const body = (await res.json().catch(() => ({}))) as { paidMicro?: unknown }
-  const paid = body.paidMicro
-  if (typeof paid !== 'number' && typeof paid !== 'string') {
-    throw new CashoutError('The AuPM server sent an answer this CLI cannot read. Pass --amount.')
+function resolveAmount(args: Args, balance: bigint, t: Target): bigint {
+  if (args.amount === null) {
+    if (balance === 0n) {
+      throw new CashoutError(
+        `${t.recipient} holds no USDC on chain ${t.chainId}. ` +
+          'Bridge your AuPM payout first, or pass --amount.',
+      )
+    }
+    return balance
   }
-  if (!/^[0-9]+$/.test(String(paid))) {
-    throw new CashoutError('The AuPM server sent an amount this CLI cannot read. Pass --amount.')
+  if (args.amount > balance) {
+    throw new CashoutError(
+      `--amount ${formatUsdc(args.amount)} USDC is more than the ${formatUsdc(balance)} USDC ` +
+        `that ${t.recipient} holds on chain ${t.chainId}. Pass a smaller --amount.`,
+    )
   }
-  const micro = BigInt(String(paid))
-  if (micro === 0n) throw new CashoutError('nothing paid yet; pass --amount')
-  return micro
+  return args.amount
 }
 
-function printQuote(deps: CashoutDeps, args: Args, t: Target, amount: bigint, q: QuoteResponse) {
-  const out = q.quote.output?.amount ?? 'unknown'
-  deps.print(`ENS name: ${args.name}`)
-  deps.print(`Chain id: ${t.chainId}`)
-  deps.print(`Recipient: ${t.recipient}`)
-  deps.print(`Amount in: ${formatUsdc(amount)} USDC`)
-  deps.print(`Quoted amount out: ${out} (${t.tokenOut}), base units`)
-  deps.print(`Routing: ${q.routing}`)
+async function describeOut(reader: EvmReader, t: Target, raw: string | undefined) {
+  if (raw === undefined || !/^[0-9]+$/.test(raw)) return 'unknown'
+  let decimals = 18
+  let symbol = 'ETH'
+  if (t.tokenOut.toLowerCase() !== NATIVE_TOKEN) {
+    const token = t.tokenOut as `0x${string}`
+    decimals = await chainRead(`the decimals of ${token}`, () => readDecimals(reader, token))
+    symbol = (await readSymbol(reader, token)) ?? token
+  }
+  return `${formatUnits(BigInt(raw), decimals)} ${symbol} (${raw} base units)`
+}
+
+function assertSwapTx(tx: UniswapTx | undefined, t: Target, amount: bigint): UniswapTx {
+  const field = badSwapField(tx, t.chain, t.chainId, amount)
+  if (field || !tx) {
+    throw new CashoutError(
+      `Uniswap API returned an unexpected swap transaction (${field ?? 'swap'}). ` +
+        'The swap was not signed. Retry later.',
+    )
+  }
+  return tx
 }
 
 async function sendAll(
   deps: CashoutDeps,
   wallet: EvmWallet,
+  reader: EvmReader,
   t: Target,
   amount: bigint,
   uni: UniswapClient,
   quote: QuoteResponse,
 ): Promise<void> {
-  const approval = await uni.checkApproval({
-    walletAddress: t.recipient,
-    token: t.chain.usdc,
-    amount: amount.toString(),
-    chainId: t.chainId,
-  })
   const report = (label: string, hash: string) =>
     deps.print(`${label}: ${hash}\n  ${t.chain.explorer}/tx/${hash}`)
-  if (approval) report('Approval transaction', await wallet.send(approval))
-  const swap = await uni.swap(quote)
+  const allowance = await chainRead('the USDC allowance', () =>
+    readAllowance(reader, t.chain.usdc, t.recipient, t.chain.swapProxy),
+  )
+  const approve = allowance < amount
+  if (approve) {
+    const tx = buildApproval(t.chain.usdc, t.chain.swapProxy, amount)
+    report('Approval transaction', await wallet.send(tx as UniswapTx))
+  }
+  const swap = assertSwapTx(await uni.swap(quote), t, amount)
   report('Swap transaction', await wallet.send(swap))
+}
+
+async function resolveTarget(args: Args, deps: CashoutDeps, ens: PublicClient): Promise<Target> {
+  const picked = await pickTarget(args, deps, ens)
+  const recipient = await ensRead('the address record', args.name, () =>
+    deps.readAddress(args.name, BigInt(picked.chainId), ens),
+  )
+  if (!recipient) {
+    throw new CashoutError(
+      `${args.name} has no address record for chain id ${picked.chainId}. ` +
+        'Set the address record in ENS, then retry.',
+    )
+  }
+  return { ...picked, recipient }
+}
+
+function openSigner(deps: CashoutDeps, target: Target, evmRpc: string | undefined) {
+  const mnemonic = loadMaintainerMnemonic(deps.env)
+  const wallet = deps.openWallet(mnemonic, evmRpc, target.chain)
+  if (wallet.address.toLowerCase() !== target.recipient.toLowerCase()) {
+    throw new CashoutError(
+      `The signing key address ${wallet.address} is not the ENS address ${target.recipient}. ` +
+        'Nothing signed. Use the key of the ENS address.',
+    )
+  }
+  return wallet
 }
 
 async function cashout(args: Args, deps: CashoutDeps): Promise<void> {
@@ -188,26 +276,15 @@ async function cashout(args: Args, deps: CashoutDeps): Promise<void> {
     'UNISWAP_API_KEY',
     'Create a key in the Uniswap developer portal.',
   )
-  let signer: { mnemonic: string; rpc: string } | null = null
-  if (args.execute) {
-    const rpc = requireEnv(deps.env, 'AUPM_EVM_RPC_URL', 'It is the RPC URL of the swap chain.')
-    signer = { mnemonic: loadMaintainerMnemonic(deps.env), rpc }
-  }
-  const ensRpc = requireEnv(deps.env, 'ENS_RPC_URL', 'It is the RPC URL of the ENS chain.')
-  const ens = deps.ensClient(ensRpc, deps.testnet)
-  const picked = await pickTarget(args, deps, ens)
-  const recipient = await deps.readAddress(args.name, BigInt(picked.chainId), ens)
-  if (!recipient) {
-    throw new CashoutError(`${args.name} has no address record for chain id ${picked.chainId}`)
-  }
-  const target: Target = { ...picked, recipient }
-  const wallet = signer ? deps.openWallet(signer.mnemonic, signer.rpc, target.chainId) : null
-  if (wallet && wallet.address.toLowerCase() !== recipient.toLowerCase()) {
-    throw new CashoutError(
-      `The signing key address ${wallet.address} is not the ENS address ${recipient}. Nothing signed.`,
-    )
-  }
-  const amount = await resolveAmount(args, deps)
+  const evmRpc = deps.env.AUPM_EVM_RPC_URL || undefined
+  const ens = deps.ensClient(deps.env.ENS_RPC_URL || undefined, deps.testnet)
+  const target = await resolveTarget(args, deps, ens)
+  const wallet = args.execute ? openSigner(deps, target, evmRpc) : null
+  const reader = deps.evmClient(target.chain, evmRpc)
+  const balance = await chainRead(`the USDC balance of ${target.recipient}`, () =>
+    readBalance(reader, target.chain.usdc, target.recipient),
+  )
+  const amount = resolveAmount(args, balance, target)
   const uni = uniswapClient({ apiKey, fetchFn: deps.fetch })
   const quote = await uni.quote({
     amount: amount.toString(),
@@ -215,20 +292,27 @@ async function cashout(args: Args, deps: CashoutDeps): Promise<void> {
     tokenOutChainId: target.chainId,
     tokenIn: target.chain.usdc,
     tokenOut: target.tokenOut,
-    swapper: recipient,
+    swapper: target.recipient,
     slippageTolerance: SLIPPAGE_PERCENT,
   })
   if (!ALLOWED_ROUTING.has(quote.routing)) {
     throw new CashoutError(
-      `Routing ${quote.routing} is not supported. Only CLASSIC, WRAP and UNWRAP.`,
+      `Routing ${quote.routing} is not supported. Only CLASSIC, WRAP and UNWRAP. ` +
+        'Pick another token in the payment preference, or retry later.',
     )
   }
-  printQuote(deps, args, target, amount, quote)
+  const out = await describeOut(reader, target, quote.quote.output?.amount)
+  deps.print(`ENS name: ${args.name}`)
+  deps.print(`Chain id: ${target.chainId}`)
+  deps.print(`Recipient: ${target.recipient}`)
+  deps.print(`Amount in: ${formatUsdc(amount)} USDC`)
+  deps.print(`Quoted amount out: ${out}`)
+  deps.print(`Routing: ${quote.routing}`)
   if (!wallet) {
     deps.print('Dry run. Add --execute to swap.')
     return
   }
-  await sendAll(deps, wallet, target, amount, uni, quote)
+  await sendAll(deps, wallet, reader, target, amount, uni, quote)
 }
 
 /** Runs `aupm maintainer cashout`. Returns the process exit code. */

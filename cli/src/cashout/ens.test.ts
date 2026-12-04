@@ -53,6 +53,32 @@ describe('readPaymentPreference', () => {
     expect(await readPaymentPreference('a.eth', resolveClient('0x0002'))).toBeNull()
   })
 
+  it('throws EnsLookupError with a reason when the gateway fails', async () => {
+    const client = {
+      chain: sepolia,
+      readContract: async () => {
+        throw Object.assign(new Error('gateway https://gw.example/key failed'), {
+          shortMessage: 'gateway failed.',
+          data: { errorName: 'HttpError' },
+        })
+      },
+    } as unknown as PublicClient
+    const err = await readPaymentPreference('a.eth', client).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(EnsLookupError)
+    expect((err as EnsLookupError).reason).toBe('gateway failed.')
+    expect((err as Error).message).not.toContain('gw.example')
+  })
+
+  it('still returns [] when the resolver has no record', async () => {
+    const client = {
+      chain: sepolia,
+      readContract: async () => {
+        throw Object.assign(new Error('x'), { data: { errorName: 'ResolverNotFound' } })
+      },
+    } as unknown as PublicClient
+    expect(await readPaymentPreference('a.eth', client)).toEqual([])
+  })
+
   it('wraps RPC failures without the RPC URL', async () => {
     const client = {
       chain: sepolia,
