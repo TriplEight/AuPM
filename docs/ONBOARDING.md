@@ -407,6 +407,9 @@ A maintainer of a reviewed package can receive the maintainer share (25%).
 3. Opt that address in to USDC.
 4. Run `aupm maintainer check <package>`. It shows each maintainer and the payout state.
 
+The URL opens a static page on the proxy. The page shows your ENS name and links to your
+earnings. It never shows an address.
+
 The nightly job syncs the links of every reviewed package. A removed link ends new accruals.
 Without an onboarded maintainer, the maintainer share goes to the treasury.
 
