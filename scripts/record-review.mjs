@@ -153,6 +153,13 @@ export async function runRecordReview({
   return { recorded: true, pkg: note.name, version: note.version, repo, reviewer: login }
 }
 
+/** The first positional argument that is not the value of `--issuer` or `--network`. */
+export function anchorTxidFrom(argv) {
+  return argv.find(
+    (a, i) => !a.startsWith('--') && argv[i - 1] !== '--issuer' && argv[i - 1] !== '--network',
+  )
+}
+
 async function main() {
   // Refuses before any network or database access:
   // a script with no TTY on stdin never records a review, on purpose.
@@ -162,7 +169,7 @@ async function main() {
   }
 
   const argv = process.argv.slice(2)
-  const anchorTxid = argv.find((a, i) => !a.startsWith('--') && argv[i - 1] !== '--issuer')
+  const anchorTxid = anchorTxidFrom(argv)
   if (!anchorTxid) {
     printUsage()
     process.exit(2)

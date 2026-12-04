@@ -9,7 +9,8 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 process.env.SQLITE_PATH = path.join(os.tmpdir(), `aupm-credit-plan-test-${randomUUID()}.db`)
 
 const { default: db } = await import('./schema.js')
-const { writeAccruals, upsertPayee } = await import('./ledger.js')
+const { writeAccruals, upsertPayee, openBatch, listCreditCandidates } = await import('./ledger.js')
+const { planCreditBatch } = await import('./credit.js')
 const { buildCreditPlan } = await import('./credit-plan.js')
 type Attribution = import('./attribution-rules.js').Attribution
 type CapState = import('./credit.js').CapState
@@ -36,11 +37,20 @@ function rowCounts(): number[] {
   )
 }
 
-function deps(status: 'ok' | 'not-opted-in' = 'ok') {
+function deps(status: 'ok' | 'not-opted-in' | 'frozen' = 'ok') {
   return {
     checkPayoutAddress: vi.fn(async () => status),
     getCapState: vi.fn(async () => OPEN_CAP),
+    isPayToRekeyed: vi.fn(async () => true),
+    getOnChainLastBatchSeq: vi.fn(async () => 0),
   }
+}
+
+function openPendingBatch(): void {
+  upsertPayee('github:alice', 'ADDR-ALICE', T0, T0)
+  pay('github:alice', 'TXP')
+  const plan = planCreditBatch(listCreditCandidates(), { 'github:alice': 'ADDR-ALICE' }, MATURE)
+  openBatch(123, 1, plan)
 }
 
 beforeEach(() => {
@@ -58,6 +68,7 @@ describe('buildCreditPlan', () => {
       { identity: 'github:alice', address: 'ADDR-ALICE', amountMicro: 400 },
     ])
     expect(plan.due.map((d) => d.identity)).toEqual(['github:alice'])
+    expect(plan.state).toBe('planned')
     expect(plan.capSkipped).toBe(false)
     expect(plan.totals.newTotalMicro).toBe(1000)
   })
@@ -119,5 +130,78 @@ describe('buildCreditPlan', () => {
     const plan = await buildCreditPlan(d, { env: ENV, now: MATURE, noCap: false })
     expect(plan.payouts).toEqual([])
     expect(plan.held[0]?.reason).toMatch(/cap/)
+  })
+
+  test('an unset app id stops the plan', async () => {
+    const plan = await buildCreditPlan(deps(), { env: {}, now: MATURE, noCap: false })
+    expect(plan.state).toBe('app-id-unset')
+    expect(plan.payouts).toEqual([])
+  })
+
+  test('a payTo that is not rekeyed stops the plan', async () => {
+    const d = deps()
+    d.isPayToRekeyed.mockResolvedValue(false)
+    upsertPayee('github:alice', 'ADDR-ALICE', T0, T0)
+    pay('github:alice', 'TX7')
+    const plan = await buildCreditPlan(d, { env: ENV, now: MATURE, noCap: false })
+    expect(plan.state).toBe('payto-not-rekeyed')
+    expect(plan.payouts).toEqual([])
+    expect(plan.message).toMatch(/not rekeyed/)
+  })
+
+  test('an exhausted cap sends nothing', async () => {
+    const d = deps()
+    d.getCapState.mockResolvedValue({ ...OPEN_CAP, cap: 100n, paidInPeriod: 200n })
+    upsertPayee('github:alice', 'ADDR-ALICE', T0, T0)
+    pay('github:alice', 'TX8')
+    const plan = await buildCreditPlan(d, { env: ENV, now: MATURE, noCap: false })
+    expect(plan.state).toBe('cap-exhausted')
+    expect(plan.payouts).toEqual([])
+  })
+
+  test('--no-cap ignores an exhausted cap', async () => {
+    const d = deps()
+    d.getCapState.mockResolvedValue({ ...OPEN_CAP, cap: 100n, paidInPeriod: 200n })
+    upsertPayee('github:alice', 'ADDR-ALICE', T0, T0)
+    pay('github:alice', 'TX9')
+    const plan = await buildCreditPlan(d, { env: ENV, now: MATURE, noCap: true })
+    expect(plan.state).toBe('planned')
+  })
+
+  test('a pending batch would be resent, and the plan writes no row', async () => {
+    openPendingBatch()
+    const before = rowCounts()
+    const plan = await buildCreditPlan(deps(), { env: ENV, now: MATURE, noCap: false })
+    expect(plan.state).toBe('pending-resend')
+    expect(plan.pendingBatchSeq).toBe(1)
+    expect(plan.message).toBe('pending batch 1 would be resent')
+    expect(rowCounts()).toEqual(before)
+  })
+
+  test('a pending batch that the chain already credited is recovered', async () => {
+    openPendingBatch()
+    const d = deps()
+    d.getOnChainLastBatchSeq.mockResolvedValue(1)
+    const plan = await buildCreditPlan(d, { env: ENV, now: MATURE, noCap: false })
+    expect(plan.state).toBe('pending-recover')
+    expect(plan.pendingBatchSeq).toBe(1)
+  })
+
+  test('a pending batch with an unsendable payout would be released', async () => {
+    openPendingBatch()
+    const before = rowCounts()
+    const plan = await buildCreditPlan(deps('not-opted-in'), {
+      env: ENV,
+      now: MATURE,
+      noCap: false,
+    })
+    expect(plan.state).toBe('pending-release')
+    expect(plan.pendingBatchSeq).toBe(1)
+    expect(rowCounts()).toEqual(before)
+  })
+
+  test('no due payee and no credit rows leaves nothing to credit', async () => {
+    const plan = await buildCreditPlan(deps(), { env: ENV, now: MATURE, noCap: false })
+    expect(plan.state).toBe('nothing-to-credit')
   })
 })

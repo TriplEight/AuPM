@@ -213,7 +213,7 @@ export function payoutRoom(state: CapState): bigint {
  * True when the current period already paid more than the cap. The contract
  * then rejects every credit() call, even one with no payouts.
  */
-function capExhausted(state: CapState): boolean {
+export function capExhausted(state: CapState): boolean {
   return state.round / CAP_PERIOD_ROUNDS === state.periodIndex && state.paidInPeriod > state.cap
 }
 
@@ -258,7 +258,7 @@ export interface HeldPayee {
  * bug here must fail loudly before it ever reaches the chain, not surface
  * only as a rejected transaction.
  */
-function assertPayoutsValid(payouts: CreditPayout[]): void {
+export function assertPayoutsValid(payouts: CreditPayout[]): void {
   for (const payout of payouts) {
     const reserved = payout.identity === OPS_IDENTITY || payout.identity === TREASURY_IDENTITY
     if (payout.amountMicro <= 0 || reserved) {
@@ -304,7 +304,7 @@ async function addressBlocker(
 }
 
 /** Checks one payout address. The step context records the time of the check. */
-function payoutBlocker(ctx: StepContext, payout: CreditPayout): Promise<string | null> {
+function payoutBlocker(ctx: AdmitContext, payout: CreditPayout): Promise<string | null> {
   return addressBlocker(ctx, payout.identity, payout.address)
 }
 
@@ -347,7 +347,7 @@ export async function admitPayees(
 
 /** True when a payout of a pending batch can never confirm: credit() would fail whole. */
 async function pendingBatchIsUnsendable(
-  ctx: StepContext,
+  ctx: AdmitContext,
   payouts: CreditPayout[],
 ): Promise<boolean> {
   if (payouts.length > MAX_PAYOUTS_PER_GROUP) return true
@@ -371,6 +371,25 @@ function pendingTotals(pending: BatchRow, payouts: CreditPayout[]): CreditTotals
   }
 }
 
+/** What the credit step does with a pending batch row. */
+export type PendingAction = 'recover' | 'resend' | 'release'
+
+/**
+ * Decides what the credit step does with a pending batch. A batch that the chain already
+ * credited is recovered. A batch with a payout that can never confirm is released. Any other
+ * pending batch is resent. It performs no write.
+ */
+export async function pendingBatchAction(
+  ctx: AdmitContext,
+  ledgerApp: number,
+  pending: BatchRow,
+  onChainLastBatchSeq: number,
+): Promise<PendingAction> {
+  if (onChainLastBatchSeq >= pending.batch_seq) return 'recover'
+  const payouts = listBatchPayouts(ledgerApp, pending.batch_seq)
+  return (await pendingBatchIsUnsendable(ctx, payouts)) ? 'release' : 'resend'
+}
+
 /**
  * Handles the pending batch of `ctx.appId`: a batch row with no credit txid.
  * Returns the outcome when it recovered or resent the batch, or null when it
@@ -383,7 +402,8 @@ async function settlePendingBatch(
 ): Promise<CreditOutcome | null> {
   const { client, appId, now } = ctx
   const ledgerApp = Number(appId)
-  if (onChainLastBatchSeq >= pending.batch_seq) {
+  const action = await pendingBatchAction(ctx, ledgerApp, pending, onChainLastBatchSeq)
+  if (action === 'recover') {
     const creditTxid = await client.findCreditTxidByNote(appId, pending.batch_seq)
     if (!creditTxid) {
       throw new Error(
@@ -399,14 +419,14 @@ async function settlePendingBatch(
     return { ran: true, batchSeq: pending.batch_seq, creditTxid }
   }
 
-  const payouts = listBatchPayouts(ledgerApp, pending.batch_seq)
-  if (await pendingBatchIsUnsendable(ctx, payouts)) {
-    // The chain has not credited this batch (checked above), and a receiver
-    // that fails the check makes credit() fail whole, so no resend can
-    // confirm. Release its rows and plan again without that payee.
+  if (action === 'release') {
+    // The chain has not credited this batch, and a receiver that fails the
+    // check makes credit() fail whole, so no resend can confirm. Release its
+    // rows and plan again without that payee.
     releaseBatch(ledgerApp, pending.batch_seq)
     return null
   }
+  const payouts = listBatchPayouts(ledgerApp, pending.batch_seq)
   assertPayoutsValid(payouts)
   const creditTxid = await client.submitCredit(
     appId,
@@ -434,6 +454,29 @@ function nextBatchSeq(ledgerApp: number, onChainLastBatchSeq: number): number {
     )
   }
   return onChainLastBatchSeq + 1
+}
+
+/** The app and payTo that a credit step works on, or the reason it stops before any work. */
+export type CreditTarget =
+  | { stop: 'app-id-unset' | 'payto-not-rekeyed' }
+  | {
+      appId: bigint
+      payTo: string
+    }
+
+/** The first two gates of the credit step: the app id is set and payTo is rekeyed to the app. */
+export async function resolveCreditTarget(
+  client: Pick<CreditChainClient, 'isPayToRekeyed'>,
+  env: NodeJS.ProcessEnv,
+): Promise<CreditTarget> {
+  const appIdRaw = env.PAYMENT_ROUTER_APP_ID
+  if (!appIdRaw) return { stop: 'app-id-unset' }
+  const appId = BigInt(appIdRaw)
+  const payTo = env.PAY_TO_ADDRESS ?? ''
+  if (!payTo || !(await client.isPayToRekeyed(appId, payTo))) {
+    return { stop: 'payto-not-rekeyed' }
+  }
+  return { appId, payTo }
 }
 
 /**
@@ -478,15 +521,10 @@ export async function runCreditStep(
   now: number = Date.now(),
   log: (line: string) => void = () => undefined,
 ): Promise<CreditOutcome> {
-  const appIdRaw = env.PAYMENT_ROUTER_APP_ID
-  if (!appIdRaw) return { ran: false, reason: 'app-id-unset' }
-  const appId = BigInt(appIdRaw)
+  const target = await resolveCreditTarget(client, env)
+  if ('stop' in target) return { ran: false, reason: target.stop }
+  const { appId, payTo } = target
   const ledgerApp = Number(appId)
-
-  const payTo = env.PAY_TO_ADDRESS ?? ''
-  if (!payTo || !(await client.isPayToRekeyed(appId, payTo))) {
-    return { ran: false, reason: 'payto-not-rekeyed' }
-  }
 
   const reserved = new Set([payTo, algosdk.getApplicationAddress(appId).toString()])
   const ctx: StepContext = {
@@ -702,6 +740,27 @@ export function buildAlgodPayoutChecker(
   }
 }
 
+/** Builds the check that payTo is rekeyed to the app address, over an algod client. */
+export function buildAlgodRekeyChecker(
+  algod: algosdk.Algodv2,
+): CreditChainClient['isPayToRekeyed'] {
+  return async (appId, payTo) => {
+    const info = await algod.accountInformation(payTo).do()
+    return info.authAddr?.equals(algosdk.getApplicationAddress(appId)) ?? false
+  }
+}
+
+/** Builds the read of the on-chain lastBatchSeq of a PaymentRouter over an algod client. */
+export function buildAlgodLastBatchSeqReader(
+  algod: algosdk.Algodv2,
+): CreditChainClient['getOnChainLastBatchSeq'] {
+  return async (appId) => {
+    const app = await algod.getApplicationByID(appId).do()
+    const value = findGlobal(app.params.globalState ?? [], LAST_BATCH_SEQ_GLOBAL_KEY)
+    return value ? Number(value.uint) : 0
+  }
+}
+
 /** Builds the read of the payout cap state of a PaymentRouter over an algod client. */
 export function buildAlgodCapReader(algod: algosdk.Algodv2): CreditChainClient['getCapState'] {
   return async (appId) => {
@@ -740,17 +799,9 @@ export function buildAlgodCreditClient(
   const signer = algosdk.makeBasicAccountTransactionSigner(account)
 
   return {
-    async isPayToRekeyed(appId, checkedPayTo) {
-      const info = await algod.accountInformation(checkedPayTo).do()
-      const appAddress = algosdk.getApplicationAddress(appId)
-      return info.authAddr?.equals(appAddress) ?? false
-    },
+    isPayToRekeyed: buildAlgodRekeyChecker(algod),
 
-    async getOnChainLastBatchSeq(appId) {
-      const app = await algod.getApplicationByID(appId).do()
-      const value = findGlobal(app.params.globalState ?? [], LAST_BATCH_SEQ_GLOBAL_KEY)
-      return value ? Number(value.uint) : 0
-    },
+    getOnChainLastBatchSeq: buildAlgodLastBatchSeqReader(algod),
 
     getCapState: buildAlgodCapReader(algod),
 
