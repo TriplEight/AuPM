@@ -3,6 +3,13 @@
 This file lists merged changes. The session log is not in this repository.
 
 ## 2026-12-03
+- #173 `eece05d`: `check_audit_status`, the MCP attest and paid install results, `aupm install`
+  and `aupm attest` show the ENS names that receive the maintainer share. Tag `v0.2.22`.
+- #172 `a6ef0de`: the status answer has `maintainers`; attest answers have `payees`, outside the
+  signed attestation. Tag `v0.2.22`.
+- #171 `1c49b79`: `GET /api/v1/earnings/ens/:name` returns the earnings of one maintainer by ENS
+  name, never an address. Tag `v0.2.22`.
+- #170 `603d8d0`: the deployed image is `v0.2.21`.
 - #169 `5bda0a6`: an unread TestNet review starts its scope with `unread`, so the server sees it.
   The server also refuses a `read: unread` scope off TestNet. Tag `v0.2.21`.
 - #168 `56fa9b7`: `pnpm -C proxy credit-plan [--no-cap]` prints the next credit batch as JSON.
