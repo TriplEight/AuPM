@@ -4,7 +4,7 @@
 // package and prints each maintainer and whether a payout address is ready.
 import { proxyUrl } from 'aupm-mcp/proxy-url'
 
-export const MAINTAINER_USAGE = 'Usage: aupm maintainer check <package>'
+export const MAINTAINER_USAGE = 'Usage: aupm maintainer check <package> | cashout <ens-name>'
 
 export interface MaintainerDeps {
   fetch: typeof fetch
@@ -57,6 +57,10 @@ export async function runMaintainer(
   deps: MaintainerDeps = defaultDeps(),
 ): Promise<number> {
   const [action, pkg] = argv
+  if (action === 'cashout') {
+    const { runCashout } = await import('./cashout.js')
+    return runCashout(argv.slice(1))
+  }
   if (action !== 'check' || !pkg) {
     console.error(MAINTAINER_USAGE)
     return 1
