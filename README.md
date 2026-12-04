@@ -265,6 +265,48 @@ Onboarding is manual in the MVP (planned). The path today:
 
 Attestations use DSSE envelopes with in-toto Statement v1 and ed25519 signatures.
 
+## For maintainers: cash out
+
+AuPM pays the maintainer share in Algorand USDC. Moving that USDC to an EVM chain is your own
+step. It is not part of AuPM. `aupm maintainer cashout` starts after that step. It converts USDC
+that you hold on an EVM chain into the asset that your ENS name prefers.
+
+```bash
+aupm maintainer cashout alice.eth                  # dry run: prints the quote
+aupm maintainer cashout alice.eth --amount 2500    # amount in microUSDC (1 USDC = 1000000)
+aupm maintainer cashout alice.eth --execute        # approve if needed, then swap
+```
+
+How it works:
+
+1. The command reads the payment-preference record of the ENS name and takes the first entry
+   with a supported chain and a token that is not USDC. No token means the native asset.
+2. It reads the EVM address of the name for that chain. This address receives the output.
+3. The amount is `--amount`, or the total that the AuPM server lists as paid to the name.
+4. It asks the Uniswap API for a quote with `check_approval`, `quote` and `swap`. It accepts
+   the CLASSIC, WRAP and UNWRAP routing and refuses UniswapX routing. It approves the router
+   directly (no Permit2), so the swap needs no signed permit.
+5. Without `--execute` it prints the quote and stops. With `--execute` it signs and sends the
+   approval (if needed) and the swap, and prints each transaction hash with an explorer link.
+
+The signing key must belong to the ENS address of the name. If it does not, nothing is signed.
+
+| Variable | Use |
+|---|---|
+| `UNISWAP_API_KEY` | Uniswap API key. Needed for the dry run and for `--execute`. |
+| `ENS_RPC_URL` | RPC URL of the ENS chain. |
+| `AUPM_EVM_RPC_URL` | RPC URL of the swap chain. Needed for `--execute`. |
+| `AUPM_MAINTAINER_EVM_MNEMONIC` | 12 or 24 word BIP-39 phrase. Needed for `--execute`, unless the key file exists. |
+
+The key file is `$XDG_CONFIG_HOME/aupm/maintainer-evm.key` (default `~/.config/aupm`). Its
+mode must be 0600.
+
+The Uniswap calls are in [cli/src/cashout/uniswap.ts](cli/src/cashout/uniswap.ts):
+[`check_approval`](cli/src/cashout/uniswap.ts#L92-L100),
+[`quote`](cli/src/cashout/uniswap.ts#L102-L104) and
+[`swap`](cli/src/cashout/uniswap.ts#L106-L109). The command flow is in
+[cli/src/cashout.ts](cli/src/cashout.ts).
+
 ## Links
 
 - [docs/ONBOARDING.md](docs/ONBOARDING.md) — step-by-step onboarding for each user role.

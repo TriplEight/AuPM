@@ -17,6 +17,8 @@ const USAGE_LINES = [
   '                                       ledger earnings, payout opt-in check, next step (read-only)',
   '  aupm auditor status <login>          reviews of one auditor (read-only)',
   '  aupm maintainer check <package>      read the package funding links; show each maintainer and payout state',
+  '  aupm maintainer cashout <ens-name> [--amount <microUSDC>] [--execute]',
+  '                                       swap USDC held on an EVM chain into the asset your ENS name prefers',
   '  aupm donor init [--yes]  create a donor key; on a terminal, guide the steps (--yes: print them)',
   '  aupm donor optin     opt the donor in to USDC (one check, no waiting)',
   '  aupm donor [status]  show the balances and the next step',
