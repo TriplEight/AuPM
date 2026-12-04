@@ -5,12 +5,14 @@
 // the Uniswap Trading API. AuPM pays in Algorand USDC; moving it to an EVM chain is a
 // separate step of the maintainer.
 import { IS_TESTNET } from 'aupm-mcp/donor'
-import { createPublicClient, formatUnits, http, type PublicClient } from 'viem'
+import { createPublicClient, formatUnits, type PublicClient } from 'viem'
 import { mainnet, sepolia } from 'viem/chains'
 import {
   type CashoutChain,
+  ENS_DEFAULT_RPC,
   MAINNET_CHAINS,
   NATIVE_TOKEN,
+  rpcTransport,
   TESTNET_CHAINS,
 } from './cashout/chains.js'
 import { EnsLookupError, readEvmAddress, readPaymentPreference } from './cashout/ens.js'
@@ -45,12 +47,12 @@ export interface CashoutDeps {
   testnet: boolean
   env: NodeJS.ProcessEnv
   /** Builds the ENS client. An undefined RPC URL means the public RPC of the chain. */
-  ensClient: (rpcUrl: string | undefined, testnet: boolean) => PublicClient
+  ensClient: (rpcUrl: string, testnet: boolean) => PublicClient
   /** Builds the reader of the swap chain. An undefined RPC URL means the public RPC. */
-  evmClient: (chain: CashoutChain, rpcUrl: string | undefined) => EvmReader
+  evmClient: (chain: CashoutChain, rpcUrl: string) => EvmReader
   readPreference: typeof readPaymentPreference
   readAddress: typeof readEvmAddress
-  openWallet: (mnemonic: string, rpcUrl: string | undefined, chain: CashoutChain) => EvmWallet
+  openWallet: (mnemonic: string, rpcUrl: string, chain: CashoutChain) => EvmWallet
 }
 
 class CashoutError extends Error {}
@@ -75,9 +77,9 @@ function defaultDeps(): CashoutDeps {
     testnet: IS_TESTNET,
     env: process.env,
     ensClient: (rpcUrl, testnet) =>
-      createPublicClient({ chain: testnet ? sepolia : mainnet, transport: http(rpcUrl) }),
+      createPublicClient({ chain: testnet ? sepolia : mainnet, transport: rpcTransport(rpcUrl) }),
     evmClient: (chain, rpcUrl) =>
-      createPublicClient({ chain: chain.viem, transport: http(rpcUrl) }),
+      createPublicClient({ chain: chain.viem, transport: rpcTransport(rpcUrl) }),
     readPreference: readPaymentPreference,
     readAddress: readEvmAddress,
     openWallet: openViemWallet,
@@ -258,7 +260,7 @@ async function resolveTarget(args: Args, deps: CashoutDeps, ens: PublicClient): 
   return { ...picked, recipient }
 }
 
-function openSigner(deps: CashoutDeps, target: Target, evmRpc: string | undefined) {
+function openSigner(deps: CashoutDeps, target: Target, evmRpc: string) {
   const mnemonic = loadMaintainerMnemonic(deps.env)
   const wallet = deps.openWallet(mnemonic, evmRpc, target.chain)
   if (wallet.address.toLowerCase() !== target.recipient.toLowerCase()) {
@@ -276,9 +278,10 @@ async function cashout(args: Args, deps: CashoutDeps): Promise<void> {
     'UNISWAP_API_KEY',
     'Create a key in the Uniswap developer portal.',
   )
-  const evmRpc = deps.env.AUPM_EVM_RPC_URL || undefined
-  const ens = deps.ensClient(deps.env.ENS_RPC_URL || undefined, deps.testnet)
+  const ensDefault = deps.testnet ? ENS_DEFAULT_RPC.testnet : ENS_DEFAULT_RPC.mainnet
+  const ens = deps.ensClient(deps.env.ENS_RPC_URL || ensDefault, deps.testnet)
   const target = await resolveTarget(args, deps, ens)
+  const evmRpc = deps.env.AUPM_EVM_RPC_URL || target.chain.defaultRpc
   const wallet = args.execute ? openSigner(deps, target, evmRpc) : null
   const reader = deps.evmClient(target.chain, evmRpc)
   const balance = await chainRead(`the USDC balance of ${target.recipient}`, () =>
