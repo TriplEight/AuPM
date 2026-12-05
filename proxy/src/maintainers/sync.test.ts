@@ -11,7 +11,7 @@ const { activeMaintainers, getPayee, listMaintainers, upsertMaintainer, upsertPa
   await import('../claims/ledger.js')
 const { EnsReadError } = await import('./ens.js')
 const { LinkReadError } = await import('./links.js')
-const { syncPackageMaintainers } = await import('./sync.js')
+const { listActiveMaintainers, syncPackageMaintainers } = await import('./sync.js')
 
 type Status = 'ok' | 'not-opted-in' | 'frozen'
 
@@ -139,12 +139,27 @@ describe('syncPackageMaintainers', () => {
       status: 'not-opted-in',
     })
     const r1 = await syncPackageMaintainers('pkg', refused.deps, 1000)
-    expect(getPayee('ens:alice.eth')?.payout_address).toBe(ADDR_A)
+    expect(getPayee('ens:alice.eth')).toBeUndefined()
     expect(r1.maintainers[0]?.payoutReady).toBe(false)
 
     const ok = setup({ links: [ALICE], records: { 'alice.eth': ADDR_B } })
     const r2 = await syncPackageMaintainers('pkg', ok.deps, 2000)
     expect(getPayee('ens:alice.eth')?.payout_address).toBe(ADDR_B)
     expect(r2.payeesUpdated).toEqual(['ens:alice.eth'])
+  })
+
+  test('a record that is now gone deletes the payee row', async () => {
+    upsertPayee('ens:alice.eth', ADDR_A, 100, 100)
+    const { deps } = setup({ links: [ALICE] })
+    const result = await syncPackageMaintainers('pkg', deps, 1000)
+    expect(getPayee('ens:alice.eth')).toBeUndefined()
+    expect(result.maintainers[0]?.payoutReady).toBe(false)
+    expect(listActiveMaintainers('pkg')[0]?.payoutReady).toBe(false)
+  })
+
+  test('the sync answer and the list agree on payoutReady', async () => {
+    const { deps } = setup({ links: [ALICE], records: { 'alice.eth': ADDR_A } })
+    const result = await syncPackageMaintainers('pkg', deps, 1000)
+    expect(result.maintainers).toEqual(listActiveMaintainers('pkg'))
   })
 })
