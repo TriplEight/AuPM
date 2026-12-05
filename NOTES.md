@@ -2,6 +2,20 @@
 
 This file lists merged changes. The session log is not in this repository.
 
+## 2026-12-05
+- 0.7.1 release: `aupm-cli` and `aupm-mcp` 0.7.1; the deployed image is `v0.2.25`.
+- #181 `7ab9f33`: `aupm maintainer cashout` uses an explicit public RPC per chain when
+  `ENS_RPC_URL` or `AUPM_EVM_RPC_URL` is unset, with a 20 s timeout, so it no longer hangs.
+- #180 `9f52c77`: the maintainer sync deletes the payout address when the ENS record is gone or
+  names an address that cannot receive USDC; link reads time out; a bad issuer origin or
+  `ENS_CHAIN` turns the sync off and leaves the nightly payouts running. Tag `v0.2.25`.
+- #179 `5670b9e`: `aupm maintainer cashout` takes the wallet USDC balance as the default amount,
+  approves exactly the amount, checks the swap transaction before it signs, and prints the
+  output amount with its decimals.
+- #178 `bfc0204`: `credit-plan` applies the gates of the nightly credit step. `record-review.mjs`
+  accepts `--network` before the txid. Tag `v0.2.25`.
+- #177 `0c74466`: `GET /maintainer/<name>` serves the maintainer link page. Tag `v0.2.25`.
+
 ## 2026-12-04
 - #176: `aupm-cli` and `aupm-mcp` 0.7.0.
 - #175 `ecfd5db`: `aupm maintainer cashout <ens-name>` reads the ENS payment preference and EVM
