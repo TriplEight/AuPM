@@ -2,7 +2,7 @@
 //
 // The EVM chains `aupm maintainer cashout` serves: the viem chain, the USDC token, the
 // Universal Router 2.0 and the explorer of each.
-import type { Chain } from 'viem'
+import { type Chain, http } from 'viem'
 import { base, baseSepolia, mainnet, sepolia } from 'viem/chains'
 
 export interface CashoutChain {
@@ -11,6 +11,26 @@ export interface CashoutChain {
   router: `0x${string}`
   swapProxy: `0x${string}`
   explorer: string
+  defaultRpc: string
+}
+
+export const RPC_TIMEOUT_MS = 20_000
+export const RPC_RETRY_COUNT = 2
+
+export const ENS_DEFAULT_RPC = {
+  testnet: 'https://ethereum-sepolia-rpc.publicnode.com',
+  mainnet: 'https://ethereum-rpc.publicnode.com',
+}
+
+/** An http transport that fails after a bounded wait instead of retrying for minutes. */
+export function rpcTransport(
+  url: string,
+  limits: { timeout: number; retryCount: number } = {
+    timeout: RPC_TIMEOUT_MS,
+    retryCount: RPC_RETRY_COUNT,
+  },
+) {
+  return http(url, limits)
 }
 
 export const TESTNET_CHAINS: Record<number, CashoutChain> = {
@@ -20,6 +40,7 @@ export const TESTNET_CHAINS: Record<number, CashoutChain> = {
     router: '0x3A9D48AB9751398BbFa63ad67599Bb04e4BdF98b',
     swapProxy: '0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9',
     explorer: 'https://sepolia.etherscan.io',
+    defaultRpc: 'https://ethereum-sepolia-rpc.publicnode.com',
   },
   84532: {
     viem: baseSepolia,
@@ -27,6 +48,7 @@ export const TESTNET_CHAINS: Record<number, CashoutChain> = {
     router: '0x492E6456D9528771018DeB9E87ef7750EF184104',
     swapProxy: '0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9',
     explorer: 'https://sepolia.basescan.org',
+    defaultRpc: 'https://sepolia.base.org',
   },
 }
 
@@ -37,6 +59,7 @@ export const MAINNET_CHAINS: Record<number, CashoutChain> = {
     router: '0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af',
     swapProxy: '0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9',
     explorer: 'https://etherscan.io',
+    defaultRpc: 'https://ethereum-rpc.publicnode.com',
   },
   8453: {
     viem: base,
@@ -44,6 +67,7 @@ export const MAINNET_CHAINS: Record<number, CashoutChain> = {
     router: '0x6fF5693b99212Da76ad316178A184AB56D299b43',
     swapProxy: '0x02E5be68D46DAc0B524905bfF209cf47EE6dB2a9',
     explorer: 'https://basescan.org',
+    defaultRpc: 'https://mainnet.base.org',
   },
 }
 

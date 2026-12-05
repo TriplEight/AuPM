@@ -1,8 +1,11 @@
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { decodeFunctionData, encodeFunctionData, parseAbi } from 'viem'
+import { createPublicClient, decodeFunctionData, encodeFunctionData, parseAbi } from 'viem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { rpcTransport } from './cashout/chains.js'
 import { EnsLookupError } from './cashout/ens.js'
 import type { PreferenceEntry } from './cashout/preference.js'
 import { swapProxyAbi } from './cashout/swap-check.js'
@@ -41,6 +44,7 @@ interface Opts {
   uniswapStatus?: number
   walletAddress?: string
   env?: Record<string, string>
+  testnet?: boolean
   readPreference?: CashoutDeps['readPreference']
   readAddress?: CashoutDeps['readAddress']
 }
@@ -67,7 +71,7 @@ function setup(o: Opts = {}) {
   const urls: string[] = []
   const bodies: Record<string, unknown> = {}
   const sent: { to: string; data: string; value?: string }[] = []
-  const rpcUrls: { ens?: string | undefined; evm?: string | undefined } = {}
+  const rpcUrls: { ens?: string; evm?: string; wallet?: string } = {}
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     urls.push(url)
     if (init?.body) bodies[new URL(url).pathname] = JSON.parse(String(init.body))
@@ -98,7 +102,7 @@ function setup(o: Opts = {}) {
   const deps: CashoutDeps = {
     fetch: fetchMock as unknown as typeof fetch,
     print: (l) => lines.push(l),
-    testnet: true,
+    testnet: o.testnet ?? true,
     env: {
       UNISWAP_API_KEY: API_KEY,
       AUPM_MAINTAINER_EVM_MNEMONIC: PHRASE,
@@ -117,9 +121,10 @@ function setup(o: Opts = {}) {
       o.readPreference ??
       (async () => (o.preference === undefined ? [entry(84532n, WETH)] : o.preference)),
     readAddress: o.readAddress ?? (async () => (o.address === undefined ? RECIPIENT : o.address)),
-    openWallet: () => ({
+    openWallet: (_mnemonic, rpc) => ({
       address: o.walletAddress ?? RECIPIENT,
       send: async (tx) => {
+        rpcUrls.wallet = rpc
         sent.push(tx)
         return `0x${String(sent.length).padStart(64, '0')}`
       },
@@ -173,7 +178,7 @@ describe('aupm maintainer cashout', () => {
 
   it('exits 1 when the decimals of the output token cannot be read', async () => {
     const t = setup()
-    const reader = t.deps.evmClient({} as never, undefined)
+    const reader = t.deps.evmClient({} as never, 'http://evm.test')
     const original = reader.readContract.bind(reader)
     t.deps.evmClient = () =>
       ({
@@ -324,7 +329,7 @@ describe('aupm maintainer cashout', () => {
 
   it('exits 1 with a retry hint when the allowance read fails', async () => {
     const t = setup()
-    const base = t.deps.evmClient({} as never, undefined)
+    const base = t.deps.evmClient({} as never, 'http://evm.test')
     t.deps.evmClient = () =>
       ({
         readContract: async (req: { functionName: string }) => {
@@ -405,18 +410,60 @@ describe('aupm maintainer cashout', () => {
     expect(uniswapCalls(t.urls)).toHaveLength(0)
   })
 
-  it('passes the RPC overrides, or undefined for the public RPC', async () => {
+  it('uses the chain default RPC when the env is unset or empty', async () => {
     const none = setup()
     expect(await runCashout(['alice.eth'], none.deps)).toBe(0)
-    expect(none.rpcUrls).toEqual({ ens: undefined, evm: undefined })
+    expect(none.rpcUrls).toEqual({
+      ens: 'https://ethereum-sepolia-rpc.publicnode.com',
+      evm: 'https://sepolia.base.org',
+    })
+    const empty = setup({ env: { ENS_RPC_URL: '', AUPM_EVM_RPC_URL: '' } })
+    expect(await runCashout(['alice.eth'], empty.deps)).toBe(0)
+    expect(empty.rpcUrls).toEqual(none.rpcUrls)
+  })
+
+  it('uses the mainnet default RPCs on a mainnet build', async () => {
+    const main = setup({ testnet: false, preference: [entry(8453n, null)] })
+    expect(await runCashout(['alice.eth'], main.deps)).toBe(0)
+    expect(main.rpcUrls).toEqual({
+      ens: 'https://ethereum-rpc.publicnode.com',
+      evm: 'https://mainnet.base.org',
+    })
+    const eth = setup({ testnet: false, preference: [entry(1n, null)] })
+    expect(await runCashout(['alice.eth'], eth.deps)).toBe(0)
+    expect(eth.rpcUrls.evm).toBe('https://ethereum-rpc.publicnode.com')
+  })
+
+  it('lets the env RPC URLs win, also for the wallet', async () => {
     const set = setup({
       env: { ENS_RPC_URL: 'http://ens.test', AUPM_EVM_RPC_URL: 'http://evm.test' },
     })
-    expect(await runCashout(['alice.eth'], set.deps)).toBe(0)
-    expect(set.rpcUrls).toEqual({ ens: 'http://ens.test', evm: 'http://evm.test' })
-    const empty = setup({ env: { ENS_RPC_URL: '', AUPM_EVM_RPC_URL: '' } })
-    expect(await runCashout(['alice.eth'], empty.deps)).toBe(0)
-    expect(empty.rpcUrls).toEqual({ ens: undefined, evm: undefined })
+    expect(await runCashout(['alice.eth', '--execute'], set.deps)).toBe(0)
+    expect(set.rpcUrls).toEqual({
+      ens: 'http://ens.test',
+      evm: 'http://evm.test',
+      wallet: 'http://evm.test',
+    })
+  })
+
+  it('exits 1 with the retry message when the RPC never answers', async () => {
+    const server = http.createServer(() => {})
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const { port } = server.address() as AddressInfo
+      const t = setup()
+      const url = `http://127.0.0.1:${port}`
+      t.deps.evmClient = (chain) =>
+        createPublicClient({
+          chain: chain.viem,
+          transport: rpcTransport(url, { timeout: 50, retryCount: 0 }),
+        }) as never
+      expect(await runCashout(['alice.eth'], t.deps)).toBe(1)
+      expect(errors.join('\n')).toContain('Retry, or set AUPM_EVM_RPC_URL.')
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
   })
 
   it('prints usage without a name', async () => {
