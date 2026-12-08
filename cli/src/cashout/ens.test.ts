@@ -3,6 +3,7 @@ import type { PublicClient } from 'viem'
 import { encodeAbiParameters } from 'viem'
 import { sepolia } from 'viem/chains'
 import { describe, expect, it } from 'vitest'
+import { ensSepolia, SEPOLIA_UNIVERSAL_RESOLVER } from './chains.js'
 import { EnsLookupError, readEvmAddress, readPaymentPreference } from './ens.js'
 
 const ADDR_A = '0x00000000000000000000000000000000000000aa'
@@ -45,6 +46,19 @@ describe('readEvmAddress', () => {
 })
 
 describe('readPaymentPreference', () => {
+  it('reads Sepolia names through the pinned Universal Resolver', async () => {
+    const targets: string[] = []
+    const client = {
+      chain: ensSepolia,
+      readContract: async ({ address }: { address: string }) => {
+        targets.push(address)
+        return ['0x', ADDR_A]
+      },
+    } as unknown as PublicClient
+    expect(await readPaymentPreference('a.eth', client)).toEqual([])
+    expect(targets).toEqual([SEPOLIA_UNIVERSAL_RESOLVER])
+  })
+
   it('returns [] for empty bytes', async () => {
     expect(await readPaymentPreference('a.eth', resolveClient('0x'))).toEqual([])
   })

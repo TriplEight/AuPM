@@ -1,10 +1,24 @@
 import algosdk from 'algosdk'
-import { createPublicClient, http } from 'viem'
+import { type Chain, createPublicClient, http } from 'viem'
 import { mainnet, sepolia } from 'viem/chains'
 import { normalize } from 'viem/ens'
 
 const ALGO_COIN_TYPE = 283n
 const PUBLIC_KEY_BYTES = 32
+
+/**
+ * The ENSv2 redeploy on Sepolia (2026-12-07) dropped the names of the previous deployment.
+ * The Universal Resolver of that deployment still reads them, so Sepolia reads go there.
+ */
+export const SEPOLIA_UNIVERSAL_RESOLVER = '0x24e1d8e068620b647ca097f961a61055f4f42d72'
+
+export const ensSepolia = {
+  ...sepolia,
+  contracts: {
+    ...sepolia.contracts,
+    ensUniversalResolver: { address: SEPOLIA_UNIVERSAL_RESOLVER },
+  },
+} as const satisfies Chain
 
 export class EnsNameError extends Error {
   constructor(name: string, cause: unknown) {
@@ -44,7 +58,7 @@ export function normalizeEnsName(name: string): string {
 }
 
 export function viemEnsReader(env: NodeJS.ProcessEnv): EnsReader {
-  const chains = { sepolia, mainnet }
+  const chains = { sepolia: ensSepolia, mainnet }
   const chainName = env.ENS_CHAIN
   if (chainName !== 'sepolia' && chainName !== 'mainnet') {
     throw new Error(`ENS_CHAIN must be "sepolia" or "mainnet", got "${chainName ?? ''}"`)

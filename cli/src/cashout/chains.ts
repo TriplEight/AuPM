@@ -17,6 +17,20 @@ export interface CashoutChain {
 export const RPC_TIMEOUT_MS = 20_000
 export const RPC_RETRY_COUNT = 2
 
+/**
+ * The ENSv2 redeploy on Sepolia (2026-12-07) dropped the names of the previous deployment.
+ * The Universal Resolver of that deployment still reads them, so Sepolia ENS reads go there.
+ */
+export const SEPOLIA_UNIVERSAL_RESOLVER = '0x24e1d8e068620b647ca097f961a61055f4f42d72'
+
+export const ensSepolia = {
+  ...sepolia,
+  contracts: {
+    ...sepolia.contracts,
+    ensUniversalResolver: { address: SEPOLIA_UNIVERSAL_RESOLVER },
+  },
+} as const satisfies Chain
+
 export const ENS_DEFAULT_RPC = {
   testnet: 'https://ethereum-sepolia-rpc.publicnode.com',
   mainnet: 'https://ethereum-rpc.publicnode.com',

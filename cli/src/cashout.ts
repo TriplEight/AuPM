@@ -6,10 +6,11 @@
 // separate step of the maintainer.
 import { IS_TESTNET } from 'aupm-mcp/donor'
 import { createPublicClient, formatUnits, type PublicClient } from 'viem'
-import { mainnet, sepolia } from 'viem/chains'
+import { mainnet } from 'viem/chains'
 import {
   type CashoutChain,
   ENS_DEFAULT_RPC,
+  ensSepolia,
   MAINNET_CHAINS,
   NATIVE_TOKEN,
   rpcTransport,
@@ -77,7 +78,10 @@ function defaultDeps(): CashoutDeps {
     testnet: IS_TESTNET,
     env: process.env,
     ensClient: (rpcUrl, testnet) =>
-      createPublicClient({ chain: testnet ? sepolia : mainnet, transport: rpcTransport(rpcUrl) }),
+      createPublicClient({
+        chain: testnet ? ensSepolia : mainnet,
+        transport: rpcTransport(rpcUrl),
+      }),
     evmClient: (chain, rpcUrl) =>
       createPublicClient({ chain: chain.viem, transport: rpcTransport(rpcUrl) }),
     readPreference: readPaymentPreference,
