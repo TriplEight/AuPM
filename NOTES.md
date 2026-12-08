@@ -2,6 +2,13 @@
 
 This file lists merged changes. The session log is not in this repository.
 
+## 2026-12-08
+- 0.7.2 release: `aupm-cli` and `aupm-mcp` 0.7.2; the deployed image is `v0.2.26`.
+- #185 `feb4c60`: Sepolia ENS reads in the maintainer sync and in `aupm maintainer cashout` go to
+  the Universal Resolver of the previous ENSv2 deployment, which still reads the names that the
+  2026-12-07 redeploy dropped. Tag `v0.2.26`.
+- #183 `eeda73d`: hackathon summary, spec and prompts in `docs/hackathon/`.
+
 ## 2026-12-05
 - 0.7.1 release: `aupm-cli` and `aupm-mcp` 0.7.1; the deployed image is `v0.2.25`.
 - #181 `7ab9f33`: `aupm maintainer cashout` uses an explicit public RPC per chain when
