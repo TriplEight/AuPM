@@ -5,6 +5,7 @@ import {
   type EnsReader,
   normalizeEnsName,
   readAlgorandPayout,
+  SEPOLIA_UNIVERSAL_RESOLVER,
   viemEnsReader,
 } from './ens.js'
 
@@ -15,6 +16,7 @@ const stub = (value: string | null): EnsReader => ({ getAddress: async () => val
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('normalizeEnsName', () => {
@@ -91,5 +93,17 @@ describe('viemEnsReader', () => {
 
   test('fails fast on a missing ENS_RPC_URL', () => {
     expect(() => viemEnsReader({ ENS_CHAIN: 'sepolia' })).toThrow(/ENS_RPC_URL/)
+  })
+
+  test('reads Sepolia names through the pinned Universal Resolver', async () => {
+    const targets: string[] = []
+    vi.stubGlobal('fetch', async (_url: unknown, init: { body: string }) => {
+      const body = JSON.parse(init.body) as { id: number; params: [{ to: string }] }
+      targets.push(body.params[0].to.toLowerCase())
+      return Response.json({ jsonrpc: '2.0', id: body.id, error: { code: -32000, message: 'x' } })
+    })
+    const reader = viemEnsReader({ ENS_CHAIN: 'sepolia', ENS_RPC_URL: 'http://rpc.test' })
+    await expect(reader.getAddress('a.eth', 283n)).rejects.toThrow()
+    expect(targets).toContain(SEPOLIA_UNIVERSAL_RESOLVER)
   })
 })
